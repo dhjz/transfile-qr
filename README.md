@@ -2,7 +2,7 @@
 
 基于**喷泉码（LT Code）+ `CRC32` + `deflateRaw`** 的离线单向可视化文件传输方案。发码端（离线/内网）只需零依赖 Node.js，接收端支持**手机浏览器扫码**与 **Windows 远程桌面框选截屏 `.exe`** 两种方式，传输完成后自动还原**原始文件名**与内容。
 
-![运行效果](imgs/app1.jpg)
+![运行效果](imgs/app1.png)
 
 ## 目录结构
 
@@ -12,7 +12,7 @@ qr/
 ├── qr1.html                     # 手机端扫码接收页（单文件，可部署至外网 HTTPS）
 ├── README.md
 ├── imgs/
-│   └── app1.jpg                 # 运行效果截图
+│   └── app1.png                 # 运行效果截图
 ├── sender/
 │   ├── server.js                # 零依赖 Node.js 服务（默认端口 6699，占用自动顺延）
 │   ├── sender_qr.html           # 单码 (/single) 与 2×2 QR 网格 (/qr) 发码页

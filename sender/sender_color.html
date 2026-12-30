@@ -2,75 +2,241 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>离线动态发码端 - 8 色矩阵</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>离线动态发码端 · 8 色矩阵</title>
 <style>
-body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 16px 24px; box-sizing: border-box; }
-body.align-left { align-items: flex-start; }
-body.align-right { align-items: flex-end; }
-body.align-left .bar, body.align-left .segbar, body.align-left .stat, body.align-left .tip { justify-content: flex-start; text-align: left; }
-body.align-right .bar, body.align-right .segbar, body.align-right .stat, body.align-right .tip { justify-content: flex-end; text-align: right; }
-.align-group { display: inline-flex; border: 1px solid #475569; border-radius: 6px; overflow: hidden; }
-.align-btn { padding: 5px 10px; border: none; background: #1e293b; color: #cbd5e1; cursor: pointer; font-size: 13px; }
-.align-btn.active { background: #0d9488; color: #fff; font-weight: 600; }
-.box { background: #fff; padding: 8px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
-canvas { display: block; image-rendering: pixelated; }
-.segbar { margin-top: 12px; display: none; flex-wrap: wrap; justify-content: center; gap: 8px; align-items: center; font-size: 13px; }
-.segbar.show { display: flex; }
-.seg-btn { padding: 5px 12px; border: 1px solid #475569; border-radius: 6px; background: #1e293b; color: #e2e8f0; cursor: pointer; font-family: monospace; }
-.seg-btn.active { background: #0d9488; border-color: #2dd4bf; color: #fff; font-weight: 600; }
-.seg-auto { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; color: #cbd5e1; font-size: 12px; font-family: monospace; }
-.bar { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; align-items: center; font-size: 14px; }
-.btn { padding: 6px 14px; border: none; border-radius: 6px; background: #0d9488; color: #fff; cursor: pointer; }
-a.btn { text-decoration: none; }
-.stat { color: #9ca3af; font-family: monospace; margin-top: 10px; font-size: 13px; text-align: center; }
-.tip { color: #64748b; font-size: 12px; margin-top: 6px; text-align: center; }
+:root { --bg: #f3f5f9; --surface: #ffffff; --surface-sub: #f8fafc; --border: #e2e8f0; --border-strong: #cbd5e1; --text: #0f172a; --text-2: #475569; --text-3: #64748b; --accent: #0d9488; --accent-hover: #0f766e; --accent-soft: #f0fdfa; --accent-border: #99f6e4; --blue: #2563eb; --amber: #d97706; --amber-soft: #fffbeb; --green: #16a34a; --green-soft: #f0fdf4; --danger: #dc2626; --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05); --shadow-md: 0 6px 20px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04); --radius: 12px; --radius-sm: 8px; }
+html[data-theme="dark"] { --bg: #0b1120; --surface: #131c2e; --surface-sub: #0f172a; --border: #243044; --border-strong: #334155; --text: #f1f5f9; --text-2: #cbd5e1; --text-3: #94a3b8; --accent: #14b8a6; --accent-hover: #2dd4bf; --accent-soft: rgba(20, 184, 166, 0.14); --accent-border: rgba(45, 212, 191, 0.35); --amber-soft: rgba(217, 119, 6, 0.16); --green-soft: rgba(22, 163, 74, 0.16); --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35); --shadow-md: 0 10px 28px -6px rgba(0, 0, 0, 0.55); }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+.topbar { height: 50px; flex-shrink: 0; padding: 0 18px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; z-index: 20; box-shadow: var(--shadow-sm); }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand-mark { width: 28px; height: 28px; border-radius: 7px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.brand-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+.nav-tabs { display: inline-flex; background: var(--surface-sub); border: 1px solid var(--border); border-radius: 9px; padding: 3px; gap: 2px; }
+.nav-tab { padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--text-2); text-decoration: none; white-space: nowrap; transition: background .15s, color .15s, box-shadow .15s; }
+.nav-tab:hover { color: var(--text); }
+.nav-tab.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); font-weight: 600; }
+.topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.file-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 8px; background: var(--surface-sub); border: 1px solid var(--border); font-size: 12px; color: var(--text-2); min-width: 0; max-width: 240px; }
+.file-pill .fname { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
+.file-pill .fmeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--text-3); white-space: nowrap; }
+.seg-switch { display: inline-flex; background: var(--surface-sub); border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 1px; }
+.seg-switch button { border: none; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 500; padding: 4px 9px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; transition: background .15s, color .15s; }
+.seg-switch button:hover { color: var(--text); }
+.seg-switch button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); font-weight: 600; }
+.icon-btn { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: border-color .15s, color .15s, background .15s; }
+.icon-btn:hover { border-color: var(--border-strong); color: var(--text); background: var(--surface-sub); }
+.stage { flex: 1; min-height: 0; width: 100%; padding: 14px 18px; display: flex; flex-direction: row; align-items: flex-start; justify-content: center; gap: 16px; overflow: hidden; }
+body.align-left .stage { justify-content: flex-start; }
+body.align-right .stage { justify-content: flex-start; flex-direction: row-reverse; }
+.matrix-card { background: #ffffff; padding: 8px; border-radius: 14px; border: 1px solid var(--border); box-shadow: var(--shadow-md); display: inline-flex; align-items: center; justify-content: center; position: relative; flex-shrink: 0; max-height: calc(100vh - 78px); max-width: calc(100vw - 348px); }
+canvas { display: block; image-rendering: pixelated; max-height: calc(100vh - 96px); max-width: calc(100vw - 366px); width: auto; height: auto; }
+.matrix-card.paused canvas { opacity: 0.92; }
+.panel { width: 296px; flex-shrink: 0; max-height: calc(100vh - 78px); overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); display: flex; flex-direction: column; }
+.top-metrics { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 0; overflow: hidden; }
+.top-metrics-inner { display: inline-flex; align-items: center; gap: 14px; padding: 4px 14px; border-radius: 999px; background: var(--surface-sub); border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.top-metrics .tm { display: inline-flex; align-items: baseline; gap: 5px; font-size: 12px; }
+.top-metrics .tm + .tm { padding-left: 14px; border-left: 1px solid var(--border); }
+.top-metrics .tm span { font-size: 11px; color: var(--text-3); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; }
+.top-metrics .tm b { color: var(--text); font-weight: 600; font-size: 12.5px; }
+.telemetry { padding: 10px 14px; background: var(--surface-sub); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.telemetry .state-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.state-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-family: inherit; font-weight: 600; font-size: 12px; background: var(--green-soft); color: var(--green); }
+.state-badge.paused { background: var(--amber-soft); color: var(--amber); }
+.state-badge.error { background: #fef2f2; color: var(--danger); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.state-badge:not(.paused):not(.error) .dot { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+.metric { display: flex; flex-direction: column; gap: 1px; }
+.metric span { font-size: 11px; color: var(--text-3); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; }
+.metric b { color: var(--text); font-weight: 600; font-size: 13px; }
+.controls { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.btn-row { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; }
+.param-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.ctrl-group { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.ctrl-group.full { grid-column: 1 / -1; }
+.ctrl-inline { display: flex; align-items: center; gap: 6px; }
+.ctrl-label { font-size: 11px; color: var(--text-3); font-weight: 600; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; }
+.field, select { width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; outline: none; transition: border-color .15s, box-shadow .15s; }
+.field:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field.sm { width: 58px; flex-shrink: 0; }
+.field.md { width: 100%; }
+input[type="range"] { accent-color: var(--accent); width: 100%; cursor: pointer; }
+.range-val { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); font-size: 12px; }
+.btn { height: 32px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; transition: background .15s, border-color .15s, color .15s, transform .06s; }
+.btn:hover:not(:disabled) { background: var(--surface-sub); border-color: var(--text-3); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+.btn-xs { height: 26px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
+.btn-apply.dirty { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.seg-panel { border-top: 1px solid var(--border); padding: 12px 14px; display: none; flex-direction: column; gap: 10px; }
+.seg-panel.show { display: flex; }
+.seg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.seg-nav { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.seg-nav .seg-btn { height: 26px; padding: 0 8px; font-size: 11px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; }
+.seg-title { font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.seg-auto-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--text-2); }
+.switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+.switch input { accent-color: var(--accent); cursor: pointer; margin: 0; }
+.seg-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.seg-list .seg-btn { padding: 0 4px; text-align: center; white-space: nowrap; }
+.seg-btn { height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-sub); color: var(--text-2); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; cursor: pointer; transition: all .15s; }
+.seg-btn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
+.seg-btn:disabled { opacity: .4; cursor: not-allowed; }
+.seg-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.auto-progress { height: 3px; background: var(--border); border-radius: 99px; overflow: hidden; display: none; }
+.auto-progress.show { display: block; }
+.auto-progress > div { height: 100%; width: 0%; background: var(--accent); transition: width .12s linear; }
+.hint-line { padding: 10px 14px 12px; border-top: 1px solid var(--border); background: var(--surface-sub); font-size: 11px; line-height: 1.7; color: var(--text-3); }
+kbd { display: inline-block; padding: 0 4px; font-size: 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text-2); line-height: 1.4; }
+@media (max-width: 1120px) {
+  .topbar { height: auto; padding: 8px 14px; flex-wrap: wrap; gap: 8px; }
+  .top-metrics { order: 3; width: 100%; justify-content: flex-start; overflow-x: auto; }
+}
+@media (max-width: 900px) {
+  body { height: auto; overflow: auto; }
+  .stage { flex-direction: column !important; align-items: center !important; overflow: visible; }
+  .matrix-card, canvas { max-width: calc(100vw - 32px); max-height: none; }
+  .panel { width: min(100%, 560px); max-height: none; overflow: visible; }
+}
 </style>
 </head>
 <body>
-<div class="box"><canvas id="mat"></canvas></div>
-<div id="segbar" class="segbar"></div>
-<div class="bar">
-  <button id="toggle" class="btn">⏸ 暂停</button>
-  <label>FPS: <input id="fps" type="range" min="1" max="30" value="10"> <span id="fpsVal">10</span></label>
-  <label>矩阵规格:
-    <select id="gsize">
-      <option value="68" selected>68×68 (1.4KB/帧)</option>
-      <option value="100">100×100 (3.3KB/帧)</option>
-      <option value="132">132×132 (6.0KB/帧)</option>
-      <option value="164">164×164 (9.4KB/帧)</option>
-    </select>
-  </label>
-  <label>单片字节: <input id="bs" type="number" min="100" max="1445" value="1200" step="50" style="width:72px"></label>
-  <label>色块px:
-    <select id="cell">
-      <option value="5">5px</option>
-      <option value="6">6px</option>
-      <option value="8" selected>8px</option>
-      <option value="10">10px</option>
-      <option value="12">12px</option>
-    </select>
-  </label>
-  <label>分段MB:
-    <input id="segmb" type="number" min="0" max="100" step="1" value="2" list="segmb-list" style="width:58px" title="0 表示不分段，可直接输入整数或下拉选择">
-    <datalist id="segmb-list">
-      <option value="0">不分段</option>
-      <option value="1">1M</option>
-      <option value="2">2M</option>
-      <option value="3">3M</option>
-      <option value="4">4M</option>
-      <option value="5">5M</option>
-    </datalist>
-  </label>
-  <button id="apply" class="btn">应用</button>
-  <span class="align-group" title="切换矩阵位置">
-    <button type="button" class="align-btn" data-align="left">左</button>
-    <button type="button" class="align-btn active" data-align="center">中</button>
-    <button type="button" class="align-btn" data-align="right">右</button>
-  </span>
-  <a href="/qr" class="btn" style="background:#2563eb">切换 2×2 QR</a>
-</div>
-<div id="stat" class="stat">加载中...</div>
-<div class="tip">使用 pc-receiver/color-receiver.exe 框选上方白色外框及内部矩阵区域即可接收</div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+        <rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/>
+        <rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1" fill="currentColor"/>
+      </svg>
+    </span>
+    <span class="brand-title">离线动态发码</span>
+    <nav class="nav-tabs" aria-label="发码模式">
+      <a class="nav-tab" href="/single">单 QR</a>
+      <a class="nav-tab" href="/qr">2×2 QR</a>
+      <a class="nav-tab active" href="/color">8 色矩阵</a>
+    </nav>
+  </div>
+
+  <div class="top-metrics" aria-label="传输状态指标">
+    <div class="top-metrics-inner">
+      <div class="tm"><span>规格</span><b id="mGrid">68×68</b></div>
+      <div class="tm"><span>速率</span><b id="mRate">-</b></div>
+      <div class="tm"><span>分片</span><b id="mBlocks">-</b></div>
+      <div class="tm"><span>水滴</span><b id="mDrop">#0</b></div>
+      <div class="tm" id="mSegWrap" style="display:none"><span>分段</span><b id="mSeg">-</b></div>
+      <div class="tm" id="mAutoWrap" style="display:none"><span>切段</span><b id="mAuto">-</b></div>
+    </div>
+  </div>
+
+  <div class="topbar-right">
+    <div class="file-pill" id="filePill" title="">
+      <span class="fname" id="fileName">加载中...</span>
+      <span class="fmeta" id="fileMeta"></span>
+    </div>
+    <div class="seg-switch" role="group" aria-label="停靠位置">
+      <button type="button" class="align-btn" data-align="left" title="靠左停靠 (快捷键 1)">左</button>
+      <button type="button" class="align-btn active" data-align="center" title="居中显示 (快捷键 2)">中</button>
+      <button type="button" class="align-btn" data-align="right" title="靠右停靠 (快捷键 3)">右</button>
+    </div>
+    <button type="button" class="icon-btn" id="themeBtn" title="切换日间/夜间主题" aria-label="切换主题">
+      <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<main class="stage">
+  <div id="matCard" class="matrix-card">
+    <canvas id="mat"></canvas>
+  </div>
+
+  <section class="panel" aria-label="发码控制面板">
+    <div class="telemetry">
+      <div class="state-row">
+        <span id="stateBadge" class="state-badge"><span class="dot"></span><span id="stateText">发送中</span></span>
+        <span class="metric" style="flex-direction:row;align-items:baseline;gap:5px"><span>画布</span><b id="mPx">-</b></span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="btn-row">
+        <button id="toggle" class="btn btn-primary" style="justify-content:center" type="button" title="快捷键 Space">
+          <svg id="toggleIcon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          <span id="toggleText">暂停</span>
+        </button>
+        <button id="step" class="btn" type="button" title="暂停时步进一帧">单帧</button>
+        <button id="restartSeg" class="btn" type="button" title="从水滴 #0 重新发本段 (快捷键 R)">重发</button>
+      </div>
+
+      <div class="ctrl-group full">
+        <span class="ctrl-label">帧率 (FPS)<span class="range-val" id="fpsVal">10</span></span>
+        <input id="fps" type="range" min="1" max="30" value="10">
+      </div>
+
+      <div class="param-grid">
+        <div class="ctrl-group">
+          <span class="ctrl-label">矩阵规格</span>
+          <select id="gsize">
+            <option value="68" selected>68×68 (1.4K)</option>
+            <option value="100">100×100 (3.3K)</option>
+            <option value="132">132×132 (6.0K)</option>
+            <option value="164">164×164 (9.4K)</option>
+          </select>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">色块尺寸</span>
+          <select id="cell">
+            <option value="0">自动(1:1)</option>
+            <option value="4">4px</option>
+            <option value="5">5px</option>
+            <option value="6">6px</option>
+            <option value="8" selected>8px</option>
+            <option value="10">10px</option>
+            <option value="12">12px</option>
+          </select>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">单片字节 <button id="maxBs" class="btn btn-xs" style="height:18px;padding:0 5px;font-size:10px" type="button" title="设为当前规格上限">拉满</button></span>
+          <input id="bs" class="field md" type="number" min="100" max="1443" value="1200" step="50">
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">分段 MB</span>
+          <input id="segmb" class="field md" type="number" min="0" max="100" step="1" value="2" list="segmb-list" title="0 表示不分段，可直接输入整数或下拉选择">
+          <datalist id="segmb-list">
+            <option value="0">不分段</option>
+            <option value="1">1M</option>
+            <option value="2">2M</option>
+            <option value="3">3M</option>
+            <option value="4">4M</option>
+            <option value="5">5M</option>
+          </datalist>
+        </div>
+      </div>
+
+      <button id="apply" class="btn btn-apply" style="justify-content:center;width:100%" type="button">应用参数</button>
+    </div>
+
+    <div id="segbar" class="seg-panel"></div>
+
+    <div class="hint-line">
+      <div><kbd>Space</kbd> 暂停 · <kbd>←</kbd><kbd>→</kbd> 切段 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 左/中/右 · <kbd>R</kbd> 重发</div>
+      <div>用 <code>color-receiver.exe</code> 框选左侧白色外框区域</div>
+    </div>
+  </section>
+</main>
 
 <script>
 // 动态矩阵规格（与 Go 端 color-receiver.exe 严格一致，接收端每帧自动识别 N）:
@@ -111,7 +277,7 @@ const CONFIG = {
   MAGIC_0: 0x51, MAGIC_1: 0x52, HEADER_SIZE: 19, FLAG_COMPRESSED: 0x01, FLAG_SEGMENTED: 0x02,
   MAX_BLOCK_SIZE: GRID.MAX_FRAME_BYTES - 21,
   BLOCK_SIZE: 1200, FPS: 10, CELL_PX: 8, SEG_MB: 2,
-  AUTO_CYCLE: false, AUTO_SEC_OVERRIDE: 0, // 0 表示按 1.8x 自动估算
+  AUTO_CYCLE: false, AUTO_SEC_OVERRIDE: 0,
 };
 
 // --- 喷泉码与 CRC32 核心 ---
@@ -173,7 +339,6 @@ class FountainEncoder {
   }
 }
 
-// 3 字节 -> 8 个 3-bit 色块符号 (MSB 优先)
 function bytesToSymbols(bytes) {
   const paddedLen = Math.ceil(bytes.length / 3) * 3;
   const totalSymbols = (paddedLen / 3) * 8;
@@ -195,11 +360,27 @@ function bytesToSymbols(bytes) {
   return syms;
 }
 
+// --- DOM 引用 ---
 const canvas = document.getElementById('mat'), ctx = canvas.getContext('2d');
+const matCard = document.getElementById('matCard');
 const segbar = document.getElementById('segbar');
-const stat = document.getElementById('stat');
-let rawData, isCompressed, filename = '', rawSize = 0, encoder, timer, running = true;
-let segments = [], curSeg = 0, segStartedAt = 0;
+const stateBadge = document.getElementById('stateBadge'), stateText = document.getElementById('stateText');
+const toggleBtn = document.getElementById('toggle'), toggleIcon = document.getElementById('toggleIcon'), toggleText = document.getElementById('toggleText');
+const applyBtn = document.getElementById('apply');
+const bsInput = document.getElementById('bs'), segmbInput = document.getElementById('segmb');
+const mGrid = document.getElementById('mGrid'), mBlocks = document.getElementById('mBlocks'), mDrop = document.getElementById('mDrop');
+const mRate = document.getElementById('mRate'), mPx = document.getElementById('mPx');
+const mSegWrap = document.getElementById('mSegWrap'), mSeg = document.getElementById('mSeg');
+const mAutoWrap = document.getElementById('mAutoWrap'), mAuto = document.getElementById('mAuto');
+
+let rawData, isCompressed = false, filename = '', rawSize = 0, encoder, timer, running = true;
+let segments = [], curSeg = 0, segStartedAt = 0, autoProgFill = null;
+
+function fmtBytes(n) {
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
 
 function calcMaxBlockSize() {
   const hdr = segments.length > 1 ? CONFIG.HEADER_SIZE + 2 : CONFIG.HEADER_SIZE;
@@ -214,6 +395,21 @@ function estimatedSegSeconds(segLen) {
 function getTargetSegSeconds() {
   if (!segments.length) return 30;
   return CONFIG.AUTO_SEC_OVERRIDE > 0 ? CONFIG.AUTO_SEC_OVERRIDE : estimatedSegSeconds(segments[curSeg].length);
+}
+
+function markDirty() {
+  const dirty = parseSegMB(segmbInput.value) !== CONFIG.SEG_MB || Math.floor(+bsInput.value || 0) !== CONFIG.BLOCK_SIZE;
+  applyBtn.classList.toggle('dirty', dirty);
+}
+
+function updatePlayState() {
+  matCard.classList.toggle('paused', !running);
+  stateBadge.classList.toggle('paused', !running);
+  stateText.textContent = running ? '发送中' : '已暂停';
+  toggleText.textContent = running ? '暂停' : '继续';
+  toggleIcon.innerHTML = running
+    ? '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>'
+    : '<polygon points="6,4 20,12 6,20"/>';
 }
 
 function buildSegments() {
@@ -232,7 +428,6 @@ function buildSegments() {
     }
   }
   CONFIG.MAX_BLOCK_SIZE = calcMaxBlockSize();
-  const bsInput = document.getElementById('bs');
   bsInput.max = CONFIG.MAX_BLOCK_SIZE;
   if (CONFIG.BLOCK_SIZE > CONFIG.MAX_BLOCK_SIZE) {
     CONFIG.BLOCK_SIZE = CONFIG.MAX_BLOCK_SIZE;
@@ -241,6 +436,7 @@ function buildSegments() {
   if (curSeg >= segments.length) curSeg = 0;
   encoder = new FountainEncoder(segments[curSeg], CONFIG.BLOCK_SIZE, isCompressed, curSeg, segments.length);
   segStartedAt = performance.now();
+  applyBtn.classList.remove('dirty');
   renderSegBar();
 }
 
@@ -255,43 +451,55 @@ function selectSegment(idx) {
 
 function renderSegBar() {
   segbar.innerHTML = '';
+  autoProgFill = null;
   if (segments.length <= 1) {
     segbar.classList.remove('show');
     return;
   }
   segbar.classList.add('show');
+
+  const head = document.createElement('div');
+  head.className = 'seg-head';
+  const title = document.createElement('div');
+  title.className = 'seg-title';
+  title.textContent = `分段 · 第 ${curSeg + 1}/${segments.length} 段`;
+  head.appendChild(title);
+
+  const nav = document.createElement('div');
+  nav.className = 'seg-nav';
   const prev = document.createElement('button');
-  prev.className = 'seg-btn'; prev.textContent = '◀ 上一段';
+  prev.className = 'seg-btn'; prev.textContent = '‹ 上一段';
   prev.disabled = curSeg === 0;
   prev.onclick = () => selectSegment(curSeg - 1);
-  segbar.appendChild(prev);
-
-  segments.forEach((seg, i) => {
-    const b = document.createElement('button');
-    b.className = 'seg-btn' + (i === curSeg ? ' active' : '');
-    b.textContent = `第${i + 1}段 (${(seg.length / 1024 / 1024).toFixed(2)}M)`;
-    b.onclick = () => selectSegment(i);
-    segbar.appendChild(b);
-  });
-
   const next = document.createElement('button');
-  next.className = 'seg-btn'; next.textContent = '下一段 ▶';
+  next.className = 'seg-btn'; next.textContent = '下一段 ›';
   next.disabled = curSeg === segments.length - 1;
   next.onclick = () => selectSegment(curSeg + 1);
-  segbar.appendChild(next);
+  nav.append(prev, next);
+  head.appendChild(nav);
+  segbar.appendChild(head);
 
-  const autoWrap = document.createElement('label');
-  autoWrap.className = 'seg-auto';
+  const autoWrap = document.createElement('div');
+  autoWrap.className = 'seg-auto-bar';
+  const lbl = document.createElement('label');
+  lbl.className = 'switch';
   const chk = document.createElement('input');
   chk.type = 'checkbox'; chk.checked = CONFIG.AUTO_CYCLE;
   chk.onchange = () => {
     CONFIG.AUTO_CYCLE = chk.checked;
     segStartedAt = performance.now();
     saveColorCfg();
+    renderSegBar();
   };
+  lbl.append(chk, document.createTextNode('自动轮换'));
+  const est = estimatedSegSeconds(segments[curSeg].length);
+  const secGroup = document.createElement('span');
+  secGroup.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-3)';
+  secGroup.appendChild(document.createTextNode(`秒数(0=估算${est}s)`));
   const secInp = document.createElement('input');
+  secInp.className = 'field sm';
+  secInp.style.height = '26px';
   secInp.type = 'number'; secInp.min = '0'; secInp.max = '3600'; secInp.step = '5';
-  secInp.style.width = '56px';
   secInp.title = '0 表示按 1.8x 自动估算';
   secInp.value = String(CONFIG.AUTO_SEC_OVERRIDE > 0 ? CONFIG.AUTO_SEC_OVERRIDE : 0);
   secInp.onchange = () => {
@@ -300,24 +508,50 @@ function renderSegBar() {
     segStartedAt = performance.now();
     saveColorCfg();
   };
-  const est = estimatedSegSeconds(segments[curSeg].length);
-  autoWrap.append(chk, document.createTextNode('自动轮换 秒数(0=估算' + est + 's):'), secInp);
+  secGroup.appendChild(secInp);
+  autoWrap.append(lbl, secGroup);
   segbar.appendChild(autoWrap);
+
+  const list = document.createElement('div');
+  list.className = 'seg-list';
+  segments.forEach((seg, i) => {
+    const b = document.createElement('button');
+    b.className = 'seg-btn' + (i === curSeg ? ' active' : '');
+    b.textContent = `${i + 1} · ${(seg.length / 1024 / 1024).toFixed(2)}M`;
+    b.onclick = () => selectSegment(i);
+    list.appendChild(b);
+  });
+  segbar.appendChild(list);
+
+  const prog = document.createElement('div');
+  prog.className = 'auto-progress' + (CONFIG.AUTO_CYCLE ? ' show' : '');
+  const fill = document.createElement('div');
+  prog.appendChild(fill);
+  segbar.appendChild(prog);
+  autoProgFill = fill;
+}
+
+function effectiveCellPx() {
+  const totalCells = GRID.SIZE + GRID.QUIET * 2;
+  if (CONFIG.CELL_PX === 0) {
+    const availH = Math.max(200, window.innerHeight - 96);
+    const availW = Math.max(200, window.innerWidth - 366);
+    return Math.max(3, Math.floor(Math.min(availH, availW) / totalCells));
+  }
+  return CONFIG.CELL_PX;
 }
 
 function drawMatrix(frame) {
-  const cell = CONFIG.CELL_PX;
+  const cell = effectiveCellPx();
   const q = GRID.QUIET;
   const totalCells = GRID.SIZE + q * 2;
   const px = totalCells * cell;
   if (canvas.width !== px || canvas.height !== px) {
     canvas.width = canvas.height = px;
   }
-  // 1. 整体纯白底（包含外圈安静区与内部白隔离环）
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, px, px);
 
-  // 2. 外圈 1 格纯黑定位边框 (grid row/col 0 & 67)
   ctx.fillStyle = '#000000';
   const ox = q * cell, oy = q * cell, inner = GRID.SIZE * cell;
   ctx.fillRect(ox, oy, inner, cell);
@@ -325,20 +559,17 @@ function drawMatrix(frame) {
   ctx.fillRect(ox, oy, cell, inner);
   ctx.fillRect(ox + (GRID.SIZE - 1) * cell, oy, cell, inner);
 
-  // 3. 8 色校准条 (row 2..3, col 2..N-3, 8 等分 × 2 行)
   const calW = GRID.DATA_COL_COUNT / 8;
   for (let colorIdx = 0; colorIdx < 8; colorIdx++) {
     ctx.fillStyle = PALETTE[colorIdx];
     ctx.fillRect(ox + (2 + colorIdx * calW) * cell, oy + 2 * cell, calW * cell, 2 * cell);
   }
 
-  // 4. 数据区 (row 5..65, col 2..65)
   const syms = bytesToSymbols(frame);
   const maxCells = GRID.DATA_ROW_COUNT * GRID.DATA_COL_COUNT;
   for (let k = 0; k < maxCells; k++) {
     const r = GRID.DATA_ROW_START + Math.floor(k / GRID.DATA_COL_COUNT);
     const c = GRID.DATA_COL_START + (k % GRID.DATA_COL_COUNT);
-    // 帧尾空白区填黑白棋盘便于区分，实际接收端按 19+blockSize 截断
     const colorIdx = k < syms.length ? syms[k] : ((r + c) & 1 ? 0 : 7);
     ctx.fillStyle = PALETTE[colorIdx];
     ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell);
@@ -350,7 +581,8 @@ function renderOne() {
   if (!encoder) return;
   if (running && CONFIG.AUTO_CYCLE && segments.length > 1) {
     const target = getTargetSegSeconds();
-    if ((performance.now() - segStartedAt) / 1000 >= target) {
+    const elapsedSec = (performance.now() - segStartedAt) / 1000;
+    if (elapsedSec >= target) {
       curSeg = (curSeg + 1) % segments.length;
       encoder = new FountainEncoder(segments[curSeg], CONFIG.BLOCK_SIZE, isCompressed, curSeg, segments.length);
       segStartedAt = performance.now();
@@ -360,11 +592,38 @@ function renderOne() {
   const frame = encoder.nextFrame();
   const px = drawMatrix(frame);
   const bps = ((CONFIG.BLOCK_SIZE * CONFIG.FPS) / 1024).toFixed(1);
-  const segText = segments.length > 1 ? ` | 段 ${curSeg + 1}/${segments.length}` : '';
-  const autoText = (CONFIG.AUTO_CYCLE && segments.length > 1)
-    ? ` | 自动切段: ${Math.max(0, Math.ceil(getTargetSegSeconds() - (performance.now() - segStartedAt) / 1000))}s`
-    : '';
-  stat.textContent = `文件: ${filename} (${rawSize}B) | 载荷: ${rawData.length}B${isCompressed ? ' (压缩)' : ''}${segText} | 规格: ${GRID.SIZE}×${GRID.SIZE} | 分片: ${encoder.totalBlocks} | 水滴 #${encoder.dropId} | 画布: ${px}×${px}px | 理论 ${bps} KB/s${autoText}`;
+
+  mGrid.textContent = `${GRID.SIZE}×${GRID.SIZE}`;
+  mBlocks.textContent = encoder.totalBlocks;
+  mDrop.textContent = `#${encoder.dropId}`;
+  mRate.textContent = `${bps} KB/s`;
+  const rendered = Math.round(canvas.getBoundingClientRect().width || px);
+  if (rendered < px - 1) {
+    const actualCell = (rendered / (GRID.SIZE + GRID.QUIET * 2)).toFixed(1);
+    mPx.textContent = `${px}→${rendered}px`;
+    mPx.style.color = 'var(--amber)';
+    mPx.title = `窗口不足以 1:1 显示，已限高缩放到 ${rendered}px（实际约 ${actualCell}px/格）；想 1:1 清晰显示请选“自动”或调小色块/规格`;
+  } else {
+    mPx.textContent = `${px}px`;
+    mPx.style.color = '';
+    mPx.title = `1:1 像素显示（${effectiveCellPx()}px/格）`;
+  }
+  if (segments.length > 1) {
+    mSegWrap.style.display = '';
+    mSeg.textContent = `${curSeg + 1}/${segments.length}`;
+  } else {
+    mSegWrap.style.display = 'none';
+  }
+  if (CONFIG.AUTO_CYCLE && segments.length > 1) {
+    const target = getTargetSegSeconds();
+    const elapsedSec = (performance.now() - segStartedAt) / 1000;
+    const remain = Math.max(0, Math.ceil(target - elapsedSec));
+    mAutoWrap.style.display = '';
+    mAuto.textContent = `${remain}s`;
+    if (autoProgFill) autoProgFill.style.width = Math.min(100, (elapsedSec / target) * 100).toFixed(1) + '%';
+  } else {
+    mAutoWrap.style.display = 'none';
+  }
 }
 
 function startLoop() {
@@ -375,9 +634,10 @@ function startLoop() {
   }, 1000 / CONFIG.FPS);
 }
 
+// --- localStorage 持久化 ---
 const COLOR_CFG_KEY = 'color_sender_cfg';
 const VALID_GRID_SIZES = [68, 100, 132, 164];
-const VALID_CELL_PX = [5, 6, 8, 10, 12];
+const VALID_CELL_PX = [0, 4, 5, 6, 8, 10, 12];
 
 function saveColorCfg() {
   try {
@@ -423,14 +683,62 @@ function loadColorCfg() {
   } catch {}
 }
 
+function parseSegMB(rawVal) {
+  const n = Math.floor(Number(rawVal));
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(100, n);
+}
+
+function applyParams() {
+  const mb = parseSegMB(segmbInput.value);
+  const segChanged = mb !== CONFIG.SEG_MB;
+  CONFIG.SEG_MB = mb;
+  segmbInput.value = String(mb);
+  if (segChanged) curSeg = 0;
+  CONFIG.MAX_BLOCK_SIZE = calcMaxBlockSize();
+  const bs = Math.min(CONFIG.MAX_BLOCK_SIZE, Math.max(100, Math.floor(+bsInput.value || 1200)));
+  CONFIG.BLOCK_SIZE = bs;
+  bsInput.max = CONFIG.MAX_BLOCK_SIZE;
+  bsInput.value = bs;
+  saveColorCfg();
+  applyBtn.classList.remove('dirty');
+  if (!rawData) return;
+  buildSegments();
+  renderOne();
+}
+
+// 主题（默认日间）
+function setTheme(theme) {
+  const t = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', t);
+  document.getElementById('themeIcon').innerHTML = t === 'dark'
+    ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>'
+    : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+  try { localStorage.setItem('qr_sender_theme', t); } catch {}
+}
+document.getElementById('themeBtn').onclick = () => {
+  setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+};
+try { setTheme(localStorage.getItem('qr_sender_theme') || 'light'); } catch { setTheme('light'); }
+
+// 停靠位置
+function setAlign(pos) {
+  document.body.classList.remove('align-left', 'align-right');
+  if (pos === 'left' || pos === 'right') document.body.classList.add('align-' + pos);
+  document.querySelectorAll('.align-btn').forEach(b => b.classList.toggle('active', b.dataset.align === pos));
+  try { localStorage.setItem('qr_sender_align', pos); } catch {}
+}
+document.querySelectorAll('.align-btn').forEach(b => { b.onclick = () => setAlign(b.dataset.align); });
+try { setAlign(localStorage.getItem('qr_sender_align') || 'center'); } catch { setAlign('center'); }
+
 loadColorCfg();
 document.getElementById('gsize').value = String(GRID.SIZE);
-document.getElementById('bs').max = CONFIG.MAX_BLOCK_SIZE;
-document.getElementById('bs').value = CONFIG.BLOCK_SIZE;
+bsInput.max = CONFIG.MAX_BLOCK_SIZE;
+bsInput.value = CONFIG.BLOCK_SIZE;
 document.getElementById('fps').value = CONFIG.FPS;
 document.getElementById('fpsVal').textContent = CONFIG.FPS;
 document.getElementById('cell').value = String(CONFIG.CELL_PX);
-document.getElementById('segmb').value = String(CONFIG.SEG_MB);
+segmbInput.value = String(CONFIG.SEG_MB);
 
 fetch('/api/payload').then(async res => {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -438,39 +746,40 @@ fetch('/api/payload').then(async res => {
   filename = decodeURIComponent(res.headers.get('X-Filename') || 'unknown');
   rawSize = Number(res.headers.get('X-Raw-Size') || 0);
   rawData = new Uint8Array(await res.arrayBuffer());
+  document.getElementById('fileName').textContent = filename;
+  document.getElementById('filePill').title = `${filename} (${rawSize} B)`;
+  const ratio = rawSize > 0 ? ` · ${((rawData.length / rawSize) * 100).toFixed(0)}%` : '';
+  document.getElementById('fileMeta').textContent = `${fmtBytes(rawData.length)}${isCompressed ? ratio : ''}`;
   buildSegments();
   renderOne();
   startLoop();
 }).catch(err => {
-  stat.textContent = `加载失败: ${err.message}`;
+  stateBadge.className = 'state-badge error';
+  stateText.textContent = '加载失败';
+  document.getElementById('fileName').textContent = err.message;
 });
 
-document.getElementById('toggle').onclick = e => { running = !running; e.target.textContent = running ? '⏸ 暂停' : '▶ 继续'; };
-document.getElementById('fps').oninput = e => { CONFIG.FPS = +e.target.value; document.getElementById('fpsVal').textContent = CONFIG.FPS; saveColorCfg(); if (segments.length > 1) renderSegBar(); startLoop(); };
-document.getElementById('cell').onchange = e => { CONFIG.CELL_PX = +e.target.value; saveColorCfg(); if (encoder) renderOne(); };
-function parseSegMB(rawVal) {
-  const n = Math.floor(Number(rawVal));
-  if (!Number.isFinite(n) || n < 0) return 0;
-  return Math.min(100, n);
-}
-
-document.getElementById('segmb').onchange = e => {
-  const mb = parseSegMB(e.target.value);
-  const changed = mb !== CONFIG.SEG_MB;
-  CONFIG.SEG_MB = mb;
-  e.target.value = String(mb);
-  if (changed) curSeg = 0;
-  saveColorCfg();
-  if (rawData) {
-    buildSegments();
-    renderOne();
-  }
+toggleBtn.onclick = () => { running = !running; updatePlayState(); };
+document.getElementById('step').onclick = () => { if (encoder) renderOne(); };
+document.getElementById('restartSeg').onclick = () => {
+  if (!segments.length) return;
+  encoder = new FountainEncoder(segments[curSeg], CONFIG.BLOCK_SIZE, isCompressed, curSeg, segments.length);
+  segStartedAt = performance.now();
+  renderOne();
 };
+document.getElementById('fps').oninput = e => {
+  CONFIG.FPS = +e.target.value;
+  document.getElementById('fpsVal').textContent = CONFIG.FPS;
+  saveColorCfg();
+  if (segments.length > 1) renderSegBar();
+  startLoop();
+};
+document.getElementById('cell').onchange = e => { CONFIG.CELL_PX = +e.target.value; saveColorCfg(); if (encoder) renderOne(); };
+window.addEventListener('resize', () => { if (encoder && CONFIG.CELL_PX === 0) renderOne(); });
 document.getElementById('gsize').onchange = e => {
   const n = +e.target.value;
   GRID = makeGrid(n);
   CONFIG.MAX_BLOCK_SIZE = calcMaxBlockSize();
-  const bsInput = document.getElementById('bs');
   bsInput.max = CONFIG.MAX_BLOCK_SIZE;
   CONFIG.BLOCK_SIZE = CONFIG.MAX_BLOCK_SIZE;
   bsInput.value = CONFIG.BLOCK_SIZE;
@@ -480,31 +789,31 @@ document.getElementById('gsize').onchange = e => {
     renderOne();
   }
 };
-document.getElementById('apply').onclick = () => {
-  const mb = parseSegMB(document.getElementById('segmb').value);
-  const segChanged = mb !== CONFIG.SEG_MB;
-  CONFIG.SEG_MB = mb;
-  document.getElementById('segmb').value = String(mb);
-  if (segChanged) curSeg = 0;
+document.getElementById('maxBs').onclick = () => {
   CONFIG.MAX_BLOCK_SIZE = calcMaxBlockSize();
-  const bs = Math.min(CONFIG.MAX_BLOCK_SIZE, Math.max(100, Math.floor(+document.getElementById('bs').value || 1200)));
-  CONFIG.BLOCK_SIZE = bs;
-  document.getElementById('bs').max = CONFIG.MAX_BLOCK_SIZE;
-  document.getElementById('bs').value = bs;
-  saveColorCfg();
-  if (!rawData) return;
-  buildSegments();
-  renderOne();
+  bsInput.max = CONFIG.MAX_BLOCK_SIZE;
+  bsInput.value = CONFIG.MAX_BLOCK_SIZE;
+  applyParams();
 };
+bsInput.oninput = markDirty;
+bsInput.onkeydown = e => { if (e.key === 'Enter') applyParams(); };
+segmbInput.oninput = markDirty;
+segmbInput.onchange = applyParams;
+segmbInput.onkeydown = e => { if (e.key === 'Enter') applyParams(); };
+applyBtn.onclick = applyParams;
 
-function setAlign(pos) {
-  document.body.classList.remove('align-left', 'align-right');
-  if (pos === 'left' || pos === 'right') document.body.classList.add('align-' + pos);
-  document.querySelectorAll('.align-btn').forEach(b => b.classList.toggle('active', b.dataset.align === pos));
-  try { localStorage.setItem('qr_sender_align', pos); } catch {}
-}
-document.querySelectorAll('.align-btn').forEach(b => { b.onclick = () => setAlign(b.dataset.align); });
-try { setAlign(localStorage.getItem('qr_sender_align') || 'center'); } catch { setAlign('center'); }
+// 快捷键支持
+document.addEventListener('keydown', e => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if (e.code === 'Space') { e.preventDefault(); running = !running; updatePlayState(); }
+  else if (e.key === 'ArrowLeft' && segments.length > 1 && curSeg > 0) selectSegment(curSeg - 1);
+  else if (e.key === 'ArrowRight' && segments.length > 1 && curSeg < segments.length - 1) selectSegment(curSeg + 1);
+  else if (e.key === '1') setAlign('left');
+  else if (e.key === '2') setAlign('center');
+  else if (e.key === '3') setAlign('right');
+  else if (e.key === 'r' || e.key === 'R') document.getElementById('restartSeg').click();
+});
 </script>
 </body>
 </html>
