@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>离线动态发码端 - 2×2 QR 网格</title>
+<style>
+body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 16px 24px; box-sizing: border-box; }
+body.align-left { align-items: flex-start; }
+body.align-right { align-items: flex-end; }
+body.align-left .bar, body.align-left .segbar, body.align-left .stat { justify-content: flex-start; text-align: left; }
+body.align-right .bar, body.align-right .segbar, body.align-right .stat { justify-content: flex-end; text-align: right; }
+.align-group { display: inline-flex; border: 1px solid #475569; border-radius: 6px; overflow: hidden; }
+.align-btn { padding: 5px 10px; border: none; background: #1e293b; color: #cbd5e1; cursor: pointer; font-size: 13px; }
+.align-btn.active { background: #2563eb; color: #fff; font-weight: 600; }
+.grid { background: #fff; padding: 16px; border-radius: 12px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.grid.single { grid-template-columns: 1fr; }
+canvas { display: block; width: min(300px, 40vmin); height: min(300px, 40vmin); image-rendering: pixelated; }
+.grid.single canvas { width: min(460px, 80vmin); height: min(460px, 80vmin); }
+.bar { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; align-items: center; font-size: 14px; }
+.segbar { margin-top: 12px; display: none; flex-wrap: wrap; justify-content: center; gap: 8px; align-items: center; font-size: 13px; }
+.segbar.show { display: flex; }
+.seg-btn { padding: 5px 12px; border: 1px solid #475569; border-radius: 6px; background: #1e293b; color: #e2e8f0; cursor: pointer; font-family: monospace; }
+.seg-btn.active { background: #2563eb; border-color: #60a5fa; color: #fff; font-weight: 600; }
+.btn { padding: 6px 14px; border: none; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }
+.btn.alt { background: #475569; }
+a.btn { text-decoration: none; }
+.stat { color: #9ca3af; font-family: monospace; margin-top: 10px; font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="grid" class="grid">
+  <canvas id="qr0"></canvas>
+  <canvas id="qr1"></canvas>
+  <canvas id="qr2"></canvas>
+  <canvas id="qr3"></canvas>
+</div>
+<div id="segbar" class="segbar"></div>
+<div class="bar">
+  <button id="toggle" class="btn">⏸ 暂停</button>
+  <button id="layout" class="btn alt">当前: 2×2 四码</button>
+  <label>FPS: <input id="fps" type="range" min="1" max="15" value="6"> <span id="fpsVal">6</span></label>
+  <label>单片字节: <input id="bs" type="number" min="100" max="2932" value="350" step="50" style="width:72px"></label>
+  <label>分段KB: <input id="segkb" type="number" min="0" max="10240" value="400" step="50" style="width:68px" title="0 表示不分段"></label>
+  <button id="apply" class="btn">应用</button>
+  <span class="align-group" title="切换二维码位置">
+    <button type="button" class="align-btn" data-align="left">左</button>
+    <button type="button" class="align-btn active" data-align="center">中</button>
+    <button type="button" class="align-btn" data-align="right">右</button>
+  </span>
+  <a href="/color" class="btn" style="background:#0d9488">切换 8 色矩阵</a>
+</div>
+<div id="stat" class="stat">加载中...</div>
+
+<script src="/qrcode.min.js"></script>
+<script>
+const START_SINGLE = location.pathname.startsWith('/single') || new URLSearchParams(location.search).get('mode') === 'single';
+const CONFIG = {
+  MAGIC_0: 0x51, MAGIC_1: 0x52, HEADER_SIZE: 19, FLAG_COMPRESSED: 0x01, FLAG_SEGMENTED: 0x02,
+  MAX_BLOCK_SIZE: 2953 - 21,
+  BLOCK_SIZE: START_SINGLE ? 400 : 350,
+  FPS: START_SINGLE ? 8 : 6,
+  TARGET_CANVAS_SIZE: START_SINGLE ? 460 : 340,
+  QUIET_ZONE: 4,
+  COUNT: START_SINGLE ? 1 : 4, // 2x2=4 或 1x1=1
+  SEG_KB: 400, // 默认每段 400KB，设为 0 不分段
+};
+
+// --- 喷泉码与 CRC32 核心（与 qr1.html / color-receiver.exe 完全一致） ---
+function mulberry32(seed) {
+  return () => {
+    let t = (seed += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function pickBlockIndices(dropId, K) {
+  if (dropId < K) return [dropId];
+  const rng = mulberry32(dropId + 1), r = rng();
+  let deg = r < 0.1 ? 1 : r < 0.55 ? 2 : r < 0.8 ? 3 : r < 0.92 ? 4 : Math.max(5, Math.floor(K * 0.15));
+  deg = Math.min(K, deg);
+  const set = new Set();
+  while (set.size < deg) set.add(Math.floor(rng() * K));
+  return Array.from(set);
+}
+class FountainEncoder {
+  constructor(data, blockSize, isCompressed, segIndex = 0, segTotal = 1) {
+    this.data = data; this.blockSize = blockSize; this.isCompressed = isCompressed;
+    this.segIndex = segIndex; this.segTotal = segTotal;
+    this.segmented = segTotal > 1;
+    this.headerSize = this.segmented ? CONFIG.HEADER_SIZE + 2 : CONFIG.HEADER_SIZE;
+    this.totalBlocks = Math.ceil(data.length / blockSize); this.dropId = 0;
+  }
+  nextFrame() {
+    const id = this.dropId++, indices = pickBlockIndices(id, this.totalBlocks);
+    const payload = new Uint8Array(this.blockSize);
+    for (const idx of indices) {
+      const s = idx * this.blockSize, e = Math.min(s + this.blockSize, this.data.length);
+      for (let i = 0; i < e - s; i++) payload[i] ^= this.data[s + i];
+    }
+    const frame = new Uint8Array(this.headerSize + this.blockSize);
+    const v = new DataView(frame.buffer);
+    frame[0] = CONFIG.MAGIC_0; frame[1] = CONFIG.MAGIC_1;
+    frame[2] = (this.isCompressed ? CONFIG.FLAG_COMPRESSED : 0) | (this.segmented ? CONFIG.FLAG_SEGMENTED : 0);
+    v.setUint16(3, this.totalBlocks, false); v.setUint16(5, this.blockSize, false);
+    v.setUint32(7, this.data.length, false); v.setUint32(11, id, false);
+    if (this.segmented) {
+      frame[19] = this.segIndex;
+      frame[20] = this.segTotal;
+    }
+    frame.set(payload, this.headerSize);
+    v.setUint32(15, 0, false); v.setUint32(15, crc32(frame), false);
+    return frame;
+  }
+}
+
+const grid = document.getElementById('grid');
+const segbar = document.getElementById('segbar');
+const layoutBtn = document.getElementById('layout');
+const canvases = [0, 1, 2, 3].map(i => document.getElementById('qr' + i));
+const stat = document.getElementById('stat');
+let rawData, isCompressed, filename = '', rawSize = 0, encoder, timer, running = true;
+let segments = [], curSeg = 0;
+
+function applyLayout(count) {
+  CONFIG.COUNT = count;
+  if (count === 1) {
+    grid.classList.add('single');
+    canvases.slice(1).forEach(c => c.style.display = 'none');
+    CONFIG.TARGET_CANVAS_SIZE = 460;
+    layoutBtn.textContent = '当前: 1×1 单码';
+    document.title = '离线动态发码端 - 单 QR 码';
+  } else {
+    grid.classList.remove('single');
+    canvases.slice(1).forEach(c => c.style.display = 'block');
+    CONFIG.TARGET_CANVAS_SIZE = 340;
+    layoutBtn.textContent = '当前: 2×2 四码';
+    document.title = '离线动态发码端 - 2×2 QR 网格';
+  }
+}
+document.getElementById('fps').value = CONFIG.FPS;
+document.getElementById('fpsVal').textContent = CONFIG.FPS;
+document.getElementById('bs').value = CONFIG.BLOCK_SIZE;
+applyLayout(CONFIG.COUNT);
+
+function buildSegments() {
+  segments = [];
+  if (!rawData) return;
+  if (CONFIG.SEG_KB <= 0 || rawData.length <= CONFIG.SEG_KB * 1024) {
+    segments.push(rawData);
+  } else {
+    let segSize = CONFIG.SEG_KB * 1024;
+    if (Math.ceil(rawData.length / segSize) > 255) {
+      segSize = Math.ceil(rawData.length / 255);
+    }
+    for (let off = 0; off < rawData.length; off += segSize) {
+      segments.push(rawData.subarray(off, Math.min(off + segSize, rawData.length)));
+    }
+  }
+  if (curSeg >= segments.length) curSeg = 0;
+  encoder = new FountainEncoder(segments[curSeg], CONFIG.BLOCK_SIZE, isCompressed, curSeg, segments.length);
+  renderSegBar();
+}
+
+function selectSegment(idx) {
+  if (idx < 0 || idx >= segments.length) return;
+  curSeg = idx;
+  encoder = new FountainEncoder(segments[curSeg], CONFIG.BLOCK_SIZE, isCompressed, curSeg, segments.length);
+  renderSegBar();
+  renderTick();
+}
+
+function renderSegBar() {
+  segbar.innerHTML = '';
+  if (segments.length <= 1) {
+    segbar.classList.remove('show');
+    return;
+  }
+  segbar.classList.add('show');
+  const prev = document.createElement('button');
+  prev.className = 'seg-btn'; prev.textContent = '◀ 上一段';
+  prev.disabled = curSeg === 0;
+  prev.onclick = () => selectSegment(curSeg - 1);
+  segbar.appendChild(prev);
+
+  segments.forEach((seg, i) => {
+    const b = document.createElement('button');
+    b.className = 'seg-btn' + (i === curSeg ? ' active' : '');
+    b.textContent = `第${i + 1}段 (${(seg.length / 1024).toFixed(0)}KB)`;
+    b.onclick = () => selectSegment(i);
+    segbar.appendChild(b);
+  });
+
+  const next = document.createElement('button');
+  next.className = 'seg-btn'; next.textContent = '下一段 ▶';
+  next.disabled = curSeg === segments.length - 1;
+  next.onclick = () => selectSegment(curSeg + 1);
+  segbar.appendChild(next);
+}
+
+function drawQR(canvas, frame) {
+  let latin1 = '';
+  for (let i = 0; i < frame.length; i++) latin1 += String.fromCharCode(frame[i]);
+  const qr = qrcode(0, 'L');
+  qr.addData(latin1, 'Byte');
+  qr.make();
+
+  const count = qr.getModuleCount(), total = count + CONFIG.QUIET_ZONE * 2;
+  const cell = Math.max(4, Math.floor(CONFIG.TARGET_CANVAS_SIZE / total));
+  const size = cell * total;
+  if (canvas.width !== size || canvas.height !== size) {
+    canvas.width = canvas.height = size;
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#000';
+  for (let r = 0; r < count; r++) {
+    for (let c = 0; c < count; c++) {
+      if (qr.isDark(r, c)) {
+        ctx.fillRect((c + CONFIG.QUIET_ZONE) * cell, (r + CONFIG.QUIET_ZONE) * cell, cell, cell);
+      }
+    }
+  }
+  return count;
+}
+
+function renderTick() {
+  if (!encoder) return;
+  let mods = 0;
+  for (let i = 0; i < CONFIG.COUNT; i++) {
+    const frame = encoder.nextFrame();
+    mods = drawQR(canvases[i], frame);
+  }
+  const bps = ((CONFIG.COUNT * CONFIG.BLOCK_SIZE * CONFIG.FPS) / 1024).toFixed(1);
+  const v23Warn = (CONFIG.BLOCK_SIZE >= 985 && CONFIG.BLOCK_SIZE <= 1072) ? ' | ⚠避开985~1072(jsQR v23 bug)' : '';
+  const segText = segments.length > 1 ? ` | 段 ${curSeg + 1}/${segments.length}` : '';
+  stat.textContent = `文件: ${filename} (${rawSize}B) | 载荷: ${rawData.length}B${isCompressed ? ' (压缩)' : ''}${segText} | 分片: ${encoder.totalBlocks} | 水滴 #${encoder.dropId} | ${CONFIG.COUNT === 4 ? '2×2' : '1×1'} | QR ${mods}x${mods} | 理论 ${bps} KB/s${v23Warn}`;
+}
+
+function startLoop() {
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if (!running || !encoder) return;
+    renderTick();
+  }, 1000 / CONFIG.FPS);
+}
+
+const QR_CFG_KEY = START_SINGLE ? 'qr_sender_cfg_single' : 'qr_sender_cfg_grid';
+
+function saveQrCfg() {
+  try {
+    localStorage.setItem(QR_CFG_KEY, JSON.stringify({
+      blockSize: CONFIG.BLOCK_SIZE,
+      fps: CONFIG.FPS,
+      segKB: CONFIG.SEG_KB,
+    }));
+  } catch {}
+}
+
+function loadQrCfg() {
+  try {
+    const raw = localStorage.getItem(QR_CFG_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (Number.isFinite(+saved.blockSize)) {
+      CONFIG.BLOCK_SIZE = Math.min(CONFIG.MAX_BLOCK_SIZE, Math.max(100, Math.floor(+saved.blockSize)));
+    }
+    if (Number.isFinite(+saved.fps)) {
+      CONFIG.FPS = Math.min(15, Math.max(1, Math.floor(+saved.fps)));
+    }
+    if (Number.isFinite(+saved.segKB) && +saved.segKB >= 0) {
+      CONFIG.SEG_KB = Math.min(10240, Math.floor(+saved.segKB));
+    }
+  } catch {}
+}
+
+loadQrCfg();
+document.getElementById('fps').value = CONFIG.FPS;
+document.getElementById('fpsVal').textContent = CONFIG.FPS;
+document.getElementById('bs').value = CONFIG.BLOCK_SIZE;
+document.getElementById('segkb').value = CONFIG.SEG_KB;
+
+fetch('/api/payload').then(async res => {
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  isCompressed = res.headers.get('X-Compressed') === '1';
+  filename = decodeURIComponent(res.headers.get('X-Filename') || 'unknown');
+  rawSize = Number(res.headers.get('X-Raw-Size') || 0);
+  rawData = new Uint8Array(await res.arrayBuffer());
+  buildSegments();
+  renderTick();
+  startLoop();
+}).catch(err => {
+  stat.textContent = `加载失败: ${err.message}`;
+});
+
+document.getElementById('toggle').onclick = e => { running = !running; e.target.textContent = running ? '⏸ 暂停' : '▶ 继续'; };
+document.getElementById('fps').oninput = e => { CONFIG.FPS = +e.target.value; document.getElementById('fpsVal').textContent = CONFIG.FPS; saveQrCfg(); startLoop(); };
+layoutBtn.onclick = () => {
+  applyLayout(CONFIG.COUNT === 4 ? 1 : 4);
+  renderTick();
+};
+document.getElementById('apply').onclick = () => {
+  const bs = Math.min(CONFIG.MAX_BLOCK_SIZE, Math.max(100, Math.floor(+document.getElementById('bs').value || 350)));
+  const segkb = Math.min(10240, Math.max(0, Math.floor(+document.getElementById('segkb').value || 0)));
+  const segChanged = segkb !== CONFIG.SEG_KB;
+  CONFIG.BLOCK_SIZE = bs;
+  CONFIG.SEG_KB = segkb;
+  document.getElementById('bs').value = bs;
+  document.getElementById('segkb').value = segkb;
+  saveQrCfg();
+  if (!rawData) return;
+  if (segChanged) curSeg = 0;
+  buildSegments();
+  renderTick();
+};
+
+function setAlign(pos) {
+  document.body.classList.remove('align-left', 'align-right');
+  if (pos === 'left' || pos === 'right') document.body.classList.add('align-' + pos);
+  document.querySelectorAll('.align-btn').forEach(b => b.classList.toggle('active', b.dataset.align === pos));
+  try { localStorage.setItem('qr_sender_align', pos); } catch {}
+}
+document.querySelectorAll('.align-btn').forEach(b => { b.onclick = () => setAlign(b.dataset.align); });
+try { setAlign(localStorage.getItem('qr_sender_align') || 'center'); } catch { setAlign('center'); }
+</script>
+</body>
+</html>

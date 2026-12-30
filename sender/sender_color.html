@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>离线动态发码端 - 8 色矩阵</title>
+<style>
+body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 16px 24px; box-sizing: border-box; }
+body.align-left { align-items: flex-start; }
+body.align-right { align-items: flex-end; }
+body.align-left .bar, body.align-left .segbar, body.align-left .stat, body.align-left .tip { justify-content: flex-start; text-align: left; }
+body.align-right .bar, body.align-right .segbar, body.align-right .stat, body.align-right .tip { justify-content: flex-end; text-align: right; }
+.align-group { display: inline-flex; border: 1px solid #475569; border-radius: 6px; overflow: hidden; }
+.align-btn { padding: 5px 10px; border: none; background: #1e293b; color: #cbd5e1; cursor: pointer; font-size: 13px; }
+.align-btn.active { background: #0d9488; color: #fff; font-weight: 600; }
+.box { background: #fff; padding: 8px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+canvas { display: block; image-rendering: pixelated; }
+.segbar { margin-top: 12px; display: none; flex-wrap: wrap; justify-content: center; gap: 8px; align-items: center; font-size: 13px; }
+.segbar.show { display: flex; }
+.seg-btn { padding: 5px 12px; border: 1px solid #475569; border-radius: 6px; background: #1e293b; color: #e2e8f0; cursor: pointer; font-family: monospace; }
+.seg-btn.active { background: #0d9488; border-color: #2dd4bf; color: #fff; font-weight: 600; }
+.seg-auto { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; color: #cbd5e1; font-size: 12px; font-family: monospace; }
+.bar { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; align-items: center; font-size: 14px; }
+.btn { padding: 6px 14px; border: none; border-radius: 6px; background: #0d9488; color: #fff; cursor: pointer; }
+a.btn { text-decoration: none; }
+.stat { color: #9ca3af; font-family: monospace; margin-top: 10px; font-size: 13px; text-align: center; }
+.tip { color: #64748b; font-size: 12px; margin-top: 6px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="box"><canvas id="mat"></canvas></div>
+<div id="segbar" class="segbar"></div>
+<div class="bar">
+  <button id="toggle" class="btn">⏸ 暂停</button>
+  <label>FPS: <input id="fps" type="range" min="1" max="30" value="10"> <span id="fpsVal">10</span></label>
+  <label>矩阵规格:
+    <select id="gsize">
+      <option value="68" selected>68×68 (1.4KB/帧)</option>
+      <option value="100">100×100 (3.3KB/帧)</option>
+      <option value="132">132×132 (6.0KB/帧)</option>
+      <option value="164">164×164 (9.4KB/帧)</option>
+    </select>
+  </label>
+  <label>单片字节: <input id="bs" type="number" min="100" max="1445" value="1200" step="50" style="width:72px"></label>
+  <label>色块px:
+    <select id="cell">
+      <option value="5">5px</option>
+      <option value="6">6px</option>
+      <option value="8" selected>8px</option>
+      <option value="10">10px</option>
+      <option value="12">12px</option>
+    </select>
+  </label>
+  <label>分段MB:
+    <input id="segmb" type="number" min="0" max="100" step="1" value="2" list="segmb-list" style="width:58px" title="0 表示不分段，可直接输入整数或下拉选择">
+    <datalist id="segmb-list">
+      <option value="0">不分段</option>
+      <option value="1">1M</option>
+      <option value="2">2M</option>
+      <option value="3">3M</option>
+      <option value="4">4M</option>
+      <option value="5">5M</option>
+    </datalist>
+  </label>
+  <button id="apply" class="btn">应用</button>
+  <span class="align-group" title="切换矩阵位置">
+    <button type="button" class="align-btn" data-align="left">左</button>
+    <button type="button" class="align-btn active" data-align="center">中</button>
+    <button type="button" class="align-btn" data-align="right">右</button>
+  </span>
+  <a href="/qr" class="btn" style="background:#2563eb">切换 2×2 QR</a>
+</div>
+<div id="stat" class="stat">加载中...</div>
+<div class="tip">使用 pc-receiver/color-receiver.exe 框选上方白色外框及内部矩阵区域即可接收</div>
+
+<script>
+// 动态矩阵规格（与 Go 端 color-receiver.exe 严格一致，接收端每帧自动识别 N）:
+//   支持 N ∈ {68, 100, 132, 164}（均保证 innerCols = N - 4 可被 8 整除）
+//   外圈安静区: 2 格纯白 (#FFFFFF)
+//   row/col 0, N-1: 1 格纯黑边框 (#000000)
+//   row/col 1, N-2: 1 格纯白隔离环 (#FFFFFF)
+//   row 2..3, col 2..N-3: 8 色校准条 (8 等分 × 2 行，依次 0..7)
+//   row 4, col 2..N-3: 1 行纯白隔离带
+//   row 5..N-3, col 2..N-3: 数据区 ((N-7)×(N-4) 格，8 色 = 3bit/格)
+function makeGrid(size) {
+  const dataRowCount = size - 7;
+  const dataColCount = size - 4;
+  const maxCells = dataRowCount * dataColCount;
+  return {
+    SIZE: size,
+    QUIET: 2,
+    DATA_ROW_START: 5,
+    DATA_ROW_COUNT: dataRowCount,
+    DATA_COL_START: 2,
+    DATA_COL_COUNT: dataColCount,
+    MAX_FRAME_BYTES: Math.floor((maxCells * 3) / 8),
+  };
+}
+let GRID = makeGrid(68);
+const PALETTE = [
+  '#000000', // 0 = 000 (Black)
+  '#0000ff', // 1 = 001 (Blue)
+  '#00ff00', // 2 = 010 (Green)
+  '#00ffff', // 3 = 011 (Cyan)
+  '#ff0000', // 4 = 100 (Red)
+  '#ff00ff', // 5 = 101 (Magenta)
+  '#ffff00', // 6 = 110 (Yellow)
+  '#ffffff', // 7 = 111 (White)
+];
+
+const CONFIG = {
+  MAGIC_0: 0x51, MAGIC_1: 0x52, HEADER_SIZE: 19, FLAG_COMPRESSED: 0x01, FLAG_SEGMENTED: 0x02,
+  MAX_BLOCK_SIZE: GRID.MAX_FRAME_BYTES - 21,
+  BLOCK_SIZE: 1200, FPS: 10, CELL_PX: 8, SEG_MB: 2,
+  AUTO_CYCLE: false, AUTO_SEC_OVERRIDE: 0, // 0 表示按 1.8x 自动估算
+};
+
+// --- 喷泉码与 CRC32 核心 ---
+function mulberry32(seed) {
+  return () => {
+    let t = (seed += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function pickBlockIndices(dropId, K) {
+  if (dropId < K) return [dropId];
+  const rng = mulberry32(dropId + 1), r = rng();
+  let deg = r < 0.1 ? 1 : r < 0.55 ? 2 : r < 0.8 ? 3 : r < 0.92 ? 4 : Math.max(5, Math.floor(K * 0.15));
+  deg = Math.min(K, deg);
+  const set = new Set();
+  while (set.size < deg) set.add(Math.floor(rng() * K));
+  return Array.from(set);
+}
+class FountainEncoder {
+  constructor(data, blockSize, isCompressed, segIndex = 0, segTotal = 1) {
+    this.data = data; this.blockSize = blockSize; this.isCompressed = isCompressed;
+    this.segIndex = segIndex; this.segTotal = segTotal;
+    this.segmented = segTotal > 1;
+    this.headerSize = this.segmented ? CONFIG.HEADER_SIZE + 2 : CONFIG.HEADER_SIZE;
+    this.totalBlocks = Math.ceil(data.length / blockSize); this.dropId = 0;
+  }
+  nextFrame() {
+    const id = this.dropId++, indices = pickBlockIndices(id, this.totalBlocks);
+    const payload = new Uint8Array(this.blockSize);
+    for (const idx of indices) {
+      const s = idx * this.blockSize, e = Math.min(s + this.blockSize, this.data.length);
+      for (let i = 0; i < e - s; i++) payload[i] ^= this.data[s + i];
+    }
+    const frame = new Uint8Array(this.headerSize + this.blockSize);
+    const v = new DataView(frame.buffer);
+    frame[0] = CONFIG.MAGIC_0; frame[1] = CONFIG.MAGIC_1;
+    frame[2] = (this.isCompressed ? CONFIG.FLAG_COMPRESSED : 0) | (this.segmented ? CONFIG.FLAG_SEGMENTED : 0);
+    v.setUint16(3, this.totalBlocks, false); v.setUint16(5, this.blockSize, false);
+    v.setUint32(7, this.data.length, false); v.setUint32(11, id, false);
+    if (this.segmented) {
+      frame[19] = this.segIndex;
+      frame[20] = this.segTotal;
+    }
+    frame.set(payload, this.headerSize);
+    v.setUint32(15, 0, false); v.setUint32(15, crc32(frame), false);
+    return frame;
+  }
+}
+
+// 3 字节 -> 8 个 3-bit 色块符号 (MSB 优先)
+function bytesToSymbols(bytes) {
+  const paddedLen = Math.ceil(bytes.length / 3) * 3;
+  const totalSymbols = (paddedLen / 3) * 8;
+  const syms = new Uint8Array(totalSymbols);
+  for (let i = 0, j = 0; i < paddedLen; i += 3, j += 8) {
+    const b0 = i < bytes.length ? bytes[i] : 0;
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const val = (b0 << 16) | (b1 << 8) | b2;
+    syms[j]     = (val >> 21) & 7;
+    syms[j + 1] = (val >> 18) & 7;
+    syms[j + 2] = (val >> 15) & 7;
+    syms[j + 3] = (val >> 12) & 7;
+    syms[j + 4] = (val >> 9) & 7;
+    syms[j + 5] = (val >> 6) & 7;
+    syms[j + 6] = (val >> 3) & 7;
+    syms[j + 7] = val & 7;
+  }
+  return syms;
+}
+
+const canvas = document.getElementById('mat'), ctx = canvas.getContext('2d');
+const segbar = document.getElementById('segbar');
+const stat = document.getElementById('stat');
+let rawData, isCompressed, filename = '', rawSize = 0, encoder, timer, running = true;
+let segments = [], curSeg = 0, segStartedAt = 0;
+
+function calcMaxBlockSize() {
+  const hdr = segments.length > 1 ? CONFIG.HEADER_SIZE + 2 : CONFIG.HEADER_SIZE;
+  return GRID.MAX_FRAME_BYTES - hdr;
+}
+
+function estimatedSegSeconds(segLen) {
+  const bps = Math.max(100, CONFIG.BLOCK_SIZE * CONFIG.FPS);
+  return Math.max(10, Math.ceil((1.8 * segLen) / bps));
+}
+
+function getTargetSegSeconds() {
+  if (!segments.length) return 30;
+  return CONFIG.AUTO_SEC_OVERRIDE > 0 ? CONFIG.AUTO_SEC_OVERRIDE : estimatedSegSeconds(segments[curSeg].length);
+}
+
+function buildSegments() {
+  segments = [];
+  if (!rawData) return;
+  const mb = CONFIG.SEG_MB;
+  if (mb <= 0 || rawData.length <= mb * 1024 * 1024) {
+    segments.push(rawData);
+  } else {
+    let segSize = mb * 1024 * 1024;
+    if (Math.ceil(rawData.length / segSize) > 255) {
+      segSize = Math.ceil(rawData.length / 255);
+    }
+    for (let off = 0; off < rawData.length; off += segSize) {
+      segments.push(rawData.subarray(off, Math.min(off + segSize, rawData.length)));
+    }
+  }
+  CONFIG.MAX_BLOCK_SIZE = calcMaxBlockSize();
+  const bsInput = document.getElementById('bs');
+  bsInput.max = CONFIG.MAX_BLOCK_SIZE;
+  if (CONFIG.BLOCK_SIZE > CONFIG.MAX_BLOCK_SIZE) {
+    CONFIG.BLOCK_SIZE = CONFIG.MAX_BLOCK_SIZE;
+    bsInput.value = CONFIG.BLOCK_SIZE;
+  }
+  if (curSeg >= segments.length) curSeg = 0;
+  encoder = new FountainEncoder(segments[curSeg], CONFIG.BLOCK_SIZE, isCompressed, curSeg, segments.length);
+  segStartedAt = performance.now();
+  renderSegBar();
+}
+
+function selectSegment(idx) {
+  if (idx < 0 || idx >= segments.length) return;
+  curSeg = idx;
+  encoder = new FountainEncoder(segments[curSeg], CONFIG.BLOCK_SIZE, isCompressed, curSeg, segments.length);
+  segStartedAt = performance.now();
+  renderSegBar();
+  renderOne();
+}
+
+function renderSegBar() {
+  segbar.innerHTML = '';
+  if (segments.length <= 1) {
+    segbar.classList.remove('show');
+    return;
+  }
+  segbar.classList.add('show');
+  const prev = document.createElement('button');
+  prev.className = 'seg-btn'; prev.textContent = '◀ 上一段';
+  prev.disabled = curSeg === 0;
+  prev.onclick = () => selectSegment(curSeg - 1);
+  segbar.appendChild(prev);
+
+  segments.forEach((seg, i) => {
+    const b = document.createElement('button');
+    b.className = 'seg-btn' + (i === curSeg ? ' active' : '');
+    b.textContent = `第${i + 1}段 (${(seg.length / 1024 / 1024).toFixed(2)}M)`;
+    b.onclick = () => selectSegment(i);
+    segbar.appendChild(b);
+  });
+
+  const next = document.createElement('button');
+  next.className = 'seg-btn'; next.textContent = '下一段 ▶';
+  next.disabled = curSeg === segments.length - 1;
+  next.onclick = () => selectSegment(curSeg + 1);
+  segbar.appendChild(next);
+
+  const autoWrap = document.createElement('label');
+  autoWrap.className = 'seg-auto';
+  const chk = document.createElement('input');
+  chk.type = 'checkbox'; chk.checked = CONFIG.AUTO_CYCLE;
+  chk.onchange = () => {
+    CONFIG.AUTO_CYCLE = chk.checked;
+    segStartedAt = performance.now();
+    saveColorCfg();
+  };
+  const secInp = document.createElement('input');
+  secInp.type = 'number'; secInp.min = '0'; secInp.max = '3600'; secInp.step = '5';
+  secInp.style.width = '56px';
+  secInp.title = '0 表示按 1.8x 自动估算';
+  secInp.value = String(CONFIG.AUTO_SEC_OVERRIDE > 0 ? CONFIG.AUTO_SEC_OVERRIDE : 0);
+  secInp.onchange = () => {
+    CONFIG.AUTO_SEC_OVERRIDE = Math.max(0, Math.floor(+secInp.value || 0));
+    secInp.value = String(CONFIG.AUTO_SEC_OVERRIDE);
+    segStartedAt = performance.now();
+    saveColorCfg();
+  };
+  const est = estimatedSegSeconds(segments[curSeg].length);
+  autoWrap.append(chk, document.createTextNode('自动轮换 秒数(0=估算' + est + 's):'), secInp);
+  segbar.appendChild(autoWrap);
+}
+
+function drawMatrix(frame) {
+  const cell = CONFIG.CELL_PX;
+  const q = GRID.QUIET;
+  const totalCells = GRID.SIZE + q * 2;
+  const px = totalCells * cell;
+  if (canvas.width !== px || canvas.height !== px) {
+    canvas.width = canvas.height = px;
+  }
+  // 1. 整体纯白底（包含外圈安静区与内部白隔离环）
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, px, px);
+
+  // 2. 外圈 1 格纯黑定位边框 (grid row/col 0 & 67)
+  ctx.fillStyle = '#000000';
+  const ox = q * cell, oy = q * cell, inner = GRID.SIZE * cell;
+  ctx.fillRect(ox, oy, inner, cell);
+  ctx.fillRect(ox, oy + (GRID.SIZE - 1) * cell, inner, cell);
+  ctx.fillRect(ox, oy, cell, inner);
+  ctx.fillRect(ox + (GRID.SIZE - 1) * cell, oy, cell, inner);
+
+  // 3. 8 色校准条 (row 2..3, col 2..N-3, 8 等分 × 2 行)
+  const calW = GRID.DATA_COL_COUNT / 8;
+  for (let colorIdx = 0; colorIdx < 8; colorIdx++) {
+    ctx.fillStyle = PALETTE[colorIdx];
+    ctx.fillRect(ox + (2 + colorIdx * calW) * cell, oy + 2 * cell, calW * cell, 2 * cell);
+  }
+
+  // 4. 数据区 (row 5..65, col 2..65)
+  const syms = bytesToSymbols(frame);
+  const maxCells = GRID.DATA_ROW_COUNT * GRID.DATA_COL_COUNT;
+  for (let k = 0; k < maxCells; k++) {
+    const r = GRID.DATA_ROW_START + Math.floor(k / GRID.DATA_COL_COUNT);
+    const c = GRID.DATA_COL_START + (k % GRID.DATA_COL_COUNT);
+    // 帧尾空白区填黑白棋盘便于区分，实际接收端按 19+blockSize 截断
+    const colorIdx = k < syms.length ? syms[k] : ((r + c) & 1 ? 0 : 7);
+    ctx.fillStyle = PALETTE[colorIdx];
+    ctx.fillRect(ox + c * cell, oy + r * cell, cell, cell);
+  }
+  return px;
+}
+
+function renderOne() {
+  if (!encoder) return;
+  if (running && CONFIG.AUTO_CYCLE && segments.length > 1) {
+    const target = getTargetSegSeconds();
+    if ((performance.now() - segStartedAt) / 1000 >= target) {
+      curSeg = (curSeg + 1) % segments.length;
+      encoder = new FountainEncoder(segments[curSeg], CONFIG.BLOCK_SIZE, isCompressed, curSeg, segments.length);
+      segStartedAt = performance.now();
+      renderSegBar();
+    }
+  }
+  const frame = encoder.nextFrame();
+  const px = drawMatrix(frame);
+  const bps = ((CONFIG.BLOCK_SIZE * CONFIG.FPS) / 1024).toFixed(1);
+  const segText = segments.length > 1 ? ` | 段 ${curSeg + 1}/${segments.length}` : '';
+  const autoText = (CONFIG.AUTO_CYCLE && segments.length > 1)
+    ? ` | 自动切段: ${Math.max(0, Math.ceil(getTargetSegSeconds() - (performance.now() - segStartedAt) / 1000))}s`
+    : '';
+  stat.textContent = `文件: ${filename} (${rawSize}B) | 载荷: ${rawData.length}B${isCompressed ? ' (压缩)' : ''}${segText} | 规格: ${GRID.SIZE}×${GRID.SIZE} | 分片: ${encoder.totalBlocks} | 水滴 #${encoder.dropId} | 画布: ${px}×${px}px | 理论 ${bps} KB/s${autoText}`;
+}
+
+function startLoop() {
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if (!running || !encoder) return;
+    renderOne();
+  }, 1000 / CONFIG.FPS);
+}
+
+const COLOR_CFG_KEY = 'color_sender_cfg';
+const VALID_GRID_SIZES = [68, 100, 132, 164];
+const VALID_CELL_PX = [5, 6, 8, 10, 12];
+
+function saveColorCfg() {
+  try {
+    localStorage.setItem(COLOR_CFG_KEY, JSON.stringify({
+      gridSize: GRID.SIZE,
+      blockSize: CONFIG.BLOCK_SIZE,
+      fps: CONFIG.FPS,
+      cellPx: CONFIG.CELL_PX,
+      segMB: CONFIG.SEG_MB,
+      autoCycle: CONFIG.AUTO_CYCLE,
+      autoSecOverride: CONFIG.AUTO_SEC_OVERRIDE,
+    }));
+  } catch {}
+}
+
+function loadColorCfg() {
+  try {
+    const raw = localStorage.getItem(COLOR_CFG_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (VALID_GRID_SIZES.includes(+saved.gridSize)) {
+      GRID = makeGrid(+saved.gridSize);
+      CONFIG.MAX_BLOCK_SIZE = GRID.MAX_FRAME_BYTES - 21;
+    }
+    if (Number.isFinite(+saved.blockSize)) {
+      CONFIG.BLOCK_SIZE = Math.min(CONFIG.MAX_BLOCK_SIZE, Math.max(100, Math.floor(+saved.blockSize)));
+    }
+    if (Number.isFinite(+saved.fps)) {
+      CONFIG.FPS = Math.min(30, Math.max(1, Math.floor(+saved.fps)));
+    }
+    if (VALID_CELL_PX.includes(+saved.cellPx)) {
+      CONFIG.CELL_PX = +saved.cellPx;
+    }
+    if (Number.isFinite(+saved.segMB) && +saved.segMB >= 0) {
+      CONFIG.SEG_MB = Math.min(100, Math.floor(+saved.segMB));
+    }
+    if (typeof saved.autoCycle === 'boolean') {
+      CONFIG.AUTO_CYCLE = saved.autoCycle;
+    }
+    if (Number.isFinite(+saved.autoSecOverride) && +saved.autoSecOverride >= 0) {
+      CONFIG.AUTO_SEC_OVERRIDE = Math.min(3600, Math.floor(+saved.autoSecOverride));
+    }
+  } catch {}
+}
+
+loadColorCfg();
+document.getElementById('gsize').value = String(GRID.SIZE);
+document.getElementById('bs').max = CONFIG.MAX_BLOCK_SIZE;
+document.getElementById('bs').value = CONFIG.BLOCK_SIZE;
+document.getElementById('fps').value = CONFIG.FPS;
+document.getElementById('fpsVal').textContent = CONFIG.FPS;
+document.getElementById('cell').value = String(CONFIG.CELL_PX);
+document.getElementById('segmb').value = String(CONFIG.SEG_MB);
+
+fetch('/api/payload').then(async res => {
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  isCompressed = res.headers.get('X-Compressed') === '1';
+  filename = decodeURIComponent(res.headers.get('X-Filename') || 'unknown');
+  rawSize = Number(res.headers.get('X-Raw-Size') || 0);
+  rawData = new Uint8Array(await res.arrayBuffer());
+  buildSegments();
+  renderOne();
+  startLoop();
+}).catch(err => {
+  stat.textContent = `加载失败: ${err.message}`;
+});
+
+document.getElementById('toggle').onclick = e => { running = !running; e.target.textContent = running ? '⏸ 暂停' : '▶ 继续'; };
+document.getElementById('fps').oninput = e => { CONFIG.FPS = +e.target.value; document.getElementById('fpsVal').textContent = CONFIG.FPS; saveColorCfg(); if (segments.length > 1) renderSegBar(); startLoop(); };
+document.getElementById('cell').onchange = e => { CONFIG.CELL_PX = +e.target.value; saveColorCfg(); if (encoder) renderOne(); };
+function parseSegMB(rawVal) {
+  const n = Math.floor(Number(rawVal));
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(100, n);
+}
+
+document.getElementById('segmb').onchange = e => {
+  const mb = parseSegMB(e.target.value);
+  const changed = mb !== CONFIG.SEG_MB;
+  CONFIG.SEG_MB = mb;
+  e.target.value = String(mb);
+  if (changed) curSeg = 0;
+  saveColorCfg();
+  if (rawData) {
+    buildSegments();
+    renderOne();
+  }
+};
+document.getElementById('gsize').onchange = e => {
+  const n = +e.target.value;
+  GRID = makeGrid(n);
+  CONFIG.MAX_BLOCK_SIZE = calcMaxBlockSize();
+  const bsInput = document.getElementById('bs');
+  bsInput.max = CONFIG.MAX_BLOCK_SIZE;
+  CONFIG.BLOCK_SIZE = CONFIG.MAX_BLOCK_SIZE;
+  bsInput.value = CONFIG.BLOCK_SIZE;
+  saveColorCfg();
+  if (rawData) {
+    buildSegments();
+    renderOne();
+  }
+};
+document.getElementById('apply').onclick = () => {
+  const mb = parseSegMB(document.getElementById('segmb').value);
+  const segChanged = mb !== CONFIG.SEG_MB;
+  CONFIG.SEG_MB = mb;
+  document.getElementById('segmb').value = String(mb);
+  if (segChanged) curSeg = 0;
+  CONFIG.MAX_BLOCK_SIZE = calcMaxBlockSize();
+  const bs = Math.min(CONFIG.MAX_BLOCK_SIZE, Math.max(100, Math.floor(+document.getElementById('bs').value || 1200)));
+  CONFIG.BLOCK_SIZE = bs;
+  document.getElementById('bs').max = CONFIG.MAX_BLOCK_SIZE;
+  document.getElementById('bs').value = bs;
+  saveColorCfg();
+  if (!rawData) return;
+  buildSegments();
+  renderOne();
+};
+
+function setAlign(pos) {
+  document.body.classList.remove('align-left', 'align-right');
+  if (pos === 'left' || pos === 'right') document.body.classList.add('align-' + pos);
+  document.querySelectorAll('.align-btn').forEach(b => b.classList.toggle('active', b.dataset.align === pos));
+  try { localStorage.setItem('qr_sender_align', pos); } catch {}
+}
+document.querySelectorAll('.align-btn').forEach(b => { b.onclick = () => setAlign(b.dataset.align); });
+try { setAlign(localStorage.getItem('qr_sender_align') || 'center'); } catch { setAlign('center'); }
+</script>
+</body>
+</html>

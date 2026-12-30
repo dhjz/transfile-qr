@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>动态喷泉码接收端</title>
+<style>
+body { margin: 0; font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; padding: 16px; }
+.cam { width: 100%; max-width: 420px; aspect-ratio: 1; background: #000; border-radius: 12px; overflow: hidden; position: relative; }
+.cam.grid::before, .cam.grid::after { content: ''; position: absolute; background: rgba(34,197,94,.45); pointer-events: none; z-index: 2; }
+.cam.grid::before { left: 50%; top: 0; bottom: 0; width: 1px; transform: translateX(-50%); }
+.cam.grid::after { top: 50%; left: 0; right: 0; height: 1px; transform: translateY(-50%); }
+video { width: 100%; height: 100%; object-fit: cover; }
+.prog-wrap { width: 100%; max-width: 420px; height: 14px; background: #1e293b; border-radius: 7px; overflow: hidden; margin-top: 16px; }
+.prog-bar { height: 100%; width: 0%; background: #22c55e; transition: width .15s; }
+.segs { width: 100%; max-width: 420px; display: none; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.segs.show { display: flex; }
+.seg-chip { padding: 4px 10px; border-radius: 6px; background: #1e293b; border: 1px solid #334155; color: #94a3b8; font-family: monospace; font-size: 12px; }
+.seg-chip.active { border-color: #60a5fa; background: #1d4ed8; color: #fff; font-weight: 600; }
+.seg-chip.done { border-color: #22c55e; background: #15803d; color: #fff; font-weight: 600; }
+.info { width: 100%; max-width: 420px; margin-top: 10px; font-size: 13px; color: #94a3b8; font-family: monospace; line-height: 1.6; word-break: break-all; }
+.diag { width: 100%; max-width: 420px; margin-top: 4px; font-size: 12px; color: #64748b; font-family: monospace; }
+.actions { margin-top: 16px; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.btn { padding: 10px 16px; border: none; border-radius: 8px; background: #2563eb; color: #fff; font-size: 14px; cursor: pointer; text-decoration: none; }
+.btn-ok { background: #16a34a; display: none; }
+</style>
+</head>
+<body>
+<div id="cam" class="cam grid"><video id="vid" playsinline autoplay muted></video></div>
+<div class="prog-wrap"><div id="bar" class="prog-bar"></div></div>
+<div id="segs" class="segs"></div>
+<div id="info" class="info">点击“开启摄像头”对准发码端屏幕</div>
+<div id="diag" class="diag"></div>
+<div class="actions">
+  <button id="start" class="btn">📷 开启摄像头</button>
+  <button id="mode" class="btn" style="background:#0d9488">模式: 2×2 四码</button>
+  <button id="reset" class="btn" style="background:#475569">🔄 重置</button>
+  <a id="dl" class="btn btn-ok">💾 下载文件</a>
+</div>
+<canvas id="work" style="display:none"></canvas>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsqr/1.4.0/jsQR.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako_inflate.min.js"></script>
+<script>
+const CONFIG = {
+  MAGIC_0: 0x51, MAGIC_1: 0x52, HEADER_SIZE: 19, FLAG_COMPRESSED: 0x01, FLAG_SEGMENTED: 0x02,
+  GRID_MAX_SIZE: 1024,   // 2×2 模式: 中心正方形边长上限 (每象限约 560px)
+  SINGLE_MAX_SIZE: 720,  // 1×1 模式: 中心正方形边长上限
+  GRID_OVERLAP: 0.05,    // 2×2 象限重叠比例
+};
+
+// --- 喷泉码解码与 CRC32（与发码端算法完全一致） ---
+function mulberry32(seed) {
+  return () => {
+    let t = (seed += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function pickBlockIndices(dropId, K) {
+  if (dropId < K) return [dropId];
+  const rng = mulberry32(dropId + 1), r = rng();
+  let deg = r < 0.1 ? 1 : r < 0.55 ? 2 : r < 0.8 ? 3 : r < 0.92 ? 4 : Math.max(5, Math.floor(K * 0.15));
+  deg = Math.min(K, deg); // 修复: 小文件(K<=3)否则会死循环
+  const set = new Set();
+  while (set.size < deg) set.add(Math.floor(rng() * K));
+  return Array.from(set);
+}
+function parseFrame(frame) {
+  if (frame.length < CONFIG.HEADER_SIZE || frame[0] !== CONFIG.MAGIC_0 || frame[1] !== CONFIG.MAGIC_1) return null;
+  const v = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  const expected = v.getUint32(15, false);
+  const copy = new Uint8Array(frame); new DataView(copy.buffer).setUint32(15, 0, false);
+  if (crc32(copy) !== expected) return null;
+
+  const flags = frame[2];
+  const isCompressed = (flags & CONFIG.FLAG_COMPRESSED) !== 0;
+  const isSegmented = (flags & CONFIG.FLAG_SEGMENTED) !== 0;
+  const headerSize = isSegmented ? CONFIG.HEADER_SIZE + 2 : CONFIG.HEADER_SIZE;
+  if (frame.length < headerSize) return null;
+
+  const totalBlocks = v.getUint16(3, false);
+  const blockSize = v.getUint16(5, false);
+  const origSize = v.getUint32(7, false);
+  const dropId = v.getUint32(11, false);
+  const segIndex = isSegmented ? frame[19] : 0;
+  const segTotal = isSegmented ? frame[20] : 1;
+
+  if (totalBlocks === 0 || blockSize === 0 || segTotal === 0 || segIndex >= segTotal) return null;
+  if (frame.length !== headerSize + blockSize) return null;
+  return {
+    isCompressed, totalBlocks, blockSize, origSize, dropId, segIndex, segTotal,
+    payload: frame.slice(headerSize, headerSize + blockSize),
+  };
+}
+
+class FountainDecoder {
+  constructor() { this.reset(); }
+  reset() {
+    this.totalBlocks = 0; this.blockSize = 0; this.origSize = 0; this.isCompressed = false;
+    this.solved = new Map(); this.pending = []; this.seen = new Set(); this.validFrames = 0;
+  }
+  addParsedFrame(p) {
+    // 若发码端修改了当前段的分片大小/压缩状态，自动重置本段避免混帧
+    if (
+      this.totalBlocks !== 0 &&
+      (this.isCompressed !== p.isCompressed ||
+        this.totalBlocks !== p.totalBlocks ||
+        this.blockSize !== p.blockSize ||
+        this.origSize !== p.origSize)
+    ) {
+      this.reset();
+    }
+    if (this.seen.has(p.dropId)) return false;
+    this.seen.add(p.dropId); this.validFrames++;
+    if (this.totalBlocks === 0) {
+      this.isCompressed = p.isCompressed;
+      this.totalBlocks = p.totalBlocks;
+      this.blockSize = p.blockSize;
+      this.origSize = p.origSize;
+    }
+    const indices = new Set(pickBlockIndices(p.dropId, this.totalBlocks));
+    this._peel({ indices, data: p.payload });
+    return true;
+  }
+  addFrame(frame) {
+    const p = parseFrame(frame);
+    return p ? this.addParsedFrame(p) : false;
+  }
+  _peel(drop) {
+    for (const idx of Array.from(drop.indices)) {
+      if (this.solved.has(idx)) {
+        const k = this.solved.get(idx);
+        for (let i = 0; i < drop.data.length; i++) drop.data[i] ^= k[i];
+        drop.indices.delete(idx);
+      }
+    }
+    if (drop.indices.size === 1) {
+      const [only] = drop.indices;
+      if (!this.solved.has(only)) { this.solved.set(only, drop.data); this._cascade(); }
+    } else if (drop.indices.size > 1) {
+      this.pending.push(drop);
+    }
+  }
+  _cascade() {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = this.pending.length - 1; i >= 0; i--) {
+        const d = this.pending[i];
+        for (const idx of Array.from(d.indices)) {
+          if (this.solved.has(idx)) {
+            const k = this.solved.get(idx);
+            for (let j = 0; j < d.data.length; j++) d.data[j] ^= k[j];
+            d.indices.delete(idx);
+          }
+        }
+        if (d.indices.size === 0) this.pending.splice(i, 1);
+        else if (d.indices.size === 1) {
+          const [only] = d.indices; this.pending.splice(i, 1);
+          if (!this.solved.has(only)) { this.solved.set(only, d.data); changed = true; }
+        }
+      }
+    }
+  }
+  isDone() { return this.totalBlocks > 0 && this.solved.size === this.totalBlocks; }
+  getResult() {
+    const out = new Uint8Array(this.origSize);
+    for (let i = 0; i < this.totalBlocks; i++) {
+      const b = this.solved.get(i), s = i * this.blockSize;
+      out.set(b.subarray(0, Math.min(this.blockSize, this.origSize - s)), s);
+    }
+    return { data: out, isCompressed: this.isCompressed };
+  }
+}
+
+// --- 摄像头扫描与还原 ---
+const camEl = document.getElementById('cam');
+const vid = document.getElementById('vid'), work = document.getElementById('work'), ctx = work.getContext('2d', { willReadFrequently: true });
+const bar = document.getElementById('bar'), segsEl = document.getElementById('segs'), info = document.getElementById('info'), diag = document.getElementById('diag'), dl = document.getElementById('dl');
+const modeBtn = document.getElementById('mode');
+let scanning = false, startTime = 0, lastUrl = null, mode = 'grid';
+let lastDiagUpdate = 0, rejectCount = 0;
+
+// 多段状态管理
+let metaSegTotal = 0, metaIsCompressed = false, activeSeg = -1;
+const segDecoders = new Map();
+const segCompleted = new Map();
+
+function resetAllSegments() {
+  metaSegTotal = 0; metaIsCompressed = false; activeSeg = -1;
+  segDecoders.clear(); segCompleted.clear();
+  segsEl.innerHTML = ''; segsEl.classList.remove('show');
+}
+
+function renderSegChips() {
+  if (metaSegTotal <= 1) {
+    segsEl.classList.remove('show');
+    return;
+  }
+  segsEl.classList.add('show');
+  if (segsEl.children.length !== metaSegTotal) {
+    segsEl.innerHTML = '';
+    for (let i = 0; i < metaSegTotal; i++) {
+      const chip = document.createElement('span');
+      chip.className = 'seg-chip';
+      segsEl.appendChild(chip);
+    }
+  }
+  for (let i = 0; i < metaSegTotal; i++) {
+    const chip = segsEl.children[i];
+    if (segCompleted.has(i)) {
+      chip.className = 'seg-chip done';
+      chip.textContent = `✓ 第${i + 1}段`;
+    } else if (i === activeSeg) {
+      const d = segDecoders.get(i);
+      const p = d && d.totalBlocks ? Math.floor((d.solved.size / d.totalBlocks) * 100) : 0;
+      chip.className = 'seg-chip active';
+      chip.textContent = `第${i + 1}段 ${p}%`;
+    } else {
+      const d = segDecoders.get(i);
+      if (d && d.solved.size > 0 && d.totalBlocks > 0) {
+        chip.className = 'seg-chip';
+        chip.textContent = `第${i + 1}段 ${Math.floor((d.solved.size / d.totalBlocks) * 100)}%`;
+      } else {
+        chip.className = 'seg-chip';
+        chip.textContent = `第${i + 1}段`;
+      }
+    }
+  }
+}
+
+function findNextIncompleteSeg(afterIdx) {
+  for (let step = 1; step <= metaSegTotal; step++) {
+    const idx = (afterIdx + step) % metaSegTotal;
+    if (!segCompleted.has(idx)) return idx;
+  }
+  return -1;
+}
+
+function tryDecodeCode(code) {
+  if (!code || !code.binaryData) return 'miss';
+  const parsed = parseFrame(new Uint8Array(code.binaryData));
+  if (!parsed) return 'dup_or_bad';
+  if (!startTime) startTime = performance.now();
+
+  // 若发码端修改了总段数或压缩模式，重置全部状态避免拼出损坏文件
+  if (metaSegTotal !== 0 && (metaSegTotal !== parsed.segTotal || metaIsCompressed !== parsed.isCompressed)) {
+    resetAllSegments();
+    startTime = performance.now();
+  }
+  metaSegTotal = parsed.segTotal;
+  metaIsCompressed = parsed.isCompressed;
+  activeSeg = parsed.segIndex;
+
+  // 当前段已完成时提示切换下一段
+  if (segCompleted.has(parsed.segIndex)) {
+    renderSegChips();
+    const next = findNextIncompleteSeg(parsed.segIndex);
+    if (next >= 0) {
+      info.textContent = `✅ 第 ${parsed.segIndex + 1} 段已完成！请切换到第 ${next + 1} 段（总进度 ${segCompleted.size}/${metaSegTotal}）`;
+    }
+    return 'dup_or_bad';
+  }
+
+  let dec = segDecoders.get(parsed.segIndex);
+  if (!dec) {
+    dec = new FountainDecoder();
+    segDecoders.set(parsed.segIndex, dec);
+  }
+  if (!dec.addParsedFrame(parsed)) return 'dup_or_bad';
+
+  const segPct = (dec.solved.size / dec.totalBlocks) * 100;
+  const totalPct = (((segCompleted.size * 100) + segPct) / metaSegTotal).toFixed(1);
+  bar.style.width = totalPct + '%';
+
+  if (dec.isDone()) {
+    const { data } = dec.getResult();
+    segCompleted.set(parsed.segIndex, data);
+    renderSegChips();
+    if (segCompleted.size === metaSegTotal) {
+      bar.style.width = '100%';
+      finish();
+      return 'done';
+    }
+    const next = findNextIncompleteSeg(parsed.segIndex);
+    info.textContent = `✅ 第 ${parsed.segIndex + 1} 段已完成！请切换到第 ${next + 1} 段（已完成 ${segCompleted.size}/${metaSegTotal}）`;
+    return 'ok';
+  }
+
+  renderSegChips();
+  const segLabel = metaSegTotal > 1 ? `[第${parsed.segIndex + 1}/${metaSegTotal}段] ` : '';
+  info.textContent = `${segLabel}进度: ${dec.solved.size}/${dec.totalBlocks} (${segPct.toFixed(1)}%) | 有效帧: ${dec.validFrames} | 缓冲: ${dec.pending.length}`;
+  return 'ok';
+}
+
+function scanLoop() {
+  if (!scanning) return;
+  if (vid.readyState === vid.HAVE_ENOUGH_DATA) {
+    const t0 = performance.now();
+    // 只裁剪 .cam 预览框对应的中心正方形区域（匹配 object-fit: cover）
+    const vw = vid.videoWidth, vh = vid.videoHeight;
+    const side = Math.min(vw, vh);
+    const sx = Math.floor((vw - side) / 2);
+    const sy = Math.floor((vh - side) / 2);
+    const maxSize = mode === 'grid' ? CONFIG.GRID_MAX_SIZE : CONFIG.SINGLE_MAX_SIZE;
+    const size = Math.min(side, maxSize);
+    if (work.width !== size || work.height !== size) {
+      work.width = size;
+      work.height = size;
+    }
+    ctx.drawImage(vid, sx, sy, side, side, 0, 0, size, size);
+
+    let hits = 0, newHits = 0, totalSlots = mode === 'grid' ? 4 : 1;
+    if (mode === 'grid') {
+      const half = Math.floor(size / 2);
+      const pad = Math.floor(size * CONFIG.GRID_OVERLAP);
+      const rects = [
+        [0, 0, Math.min(size, half + pad), Math.min(size, half + pad)],
+        [Math.max(0, half - pad), 0, size - Math.max(0, half - pad), Math.min(size, half + pad)],
+        [0, Math.max(0, half - pad), Math.min(size, half + pad), size - Math.max(0, half - pad)],
+        [Math.max(0, half - pad), Math.max(0, half - pad), size - Math.max(0, half - pad), size - Math.max(0, half - pad)],
+      ];
+      for (const [x, y, rw, rh] of rects) {
+        const img = ctx.getImageData(x, y, rw, rh);
+        const code = jsQR(img.data, rw, rh, { inversionAttempts: 'dontInvert' });
+        if (code && code.binaryData) {
+          hits++;
+          const st = tryDecodeCode(code);
+          if (st === 'done') return;
+          if (st === 'ok') newHits++;
+          else if (st === 'dup_or_bad') rejectCount++;
+        }
+      }
+    } else {
+      const full = ctx.getImageData(0, 0, size, size);
+      const code = jsQR(full.data, size, size, { inversionAttempts: 'dontInvert' });
+      if (code && code.binaryData) {
+        hits = 1;
+        const st = tryDecodeCode(code);
+        if (st === 'done') return;
+        if (st === 'ok') newHits = 1;
+        else if (st === 'dup_or_bad') rejectCount++;
+      }
+    }
+
+    const now = performance.now();
+    if (now - lastDiagUpdate >= 200) {
+      lastDiagUpdate = now;
+      const ms = (now - t0).toFixed(0);
+      diag.textContent = `命中: ${hits}/${totalSlots} (新:${newHits}) | 帧耗时: ${ms}ms | 采样: ${size}×${size} | 忽略/重复: ${rejectCount}`;
+    }
+  }
+  requestAnimationFrame(scanLoop);
+}
+
+function finish() {
+  scanning = false;
+  const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
+  try {
+    let totalLen = 0;
+    for (let i = 0; i < metaSegTotal; i++) totalLen += segCompleted.get(i).length;
+    const data = new Uint8Array(totalLen);
+    let off = 0;
+    for (let i = 0; i < metaSegTotal; i++) {
+      const part = segCompleted.get(i);
+      data.set(part, off);
+      off += part.length;
+    }
+    const unpacked = metaIsCompressed ? pako.inflateRaw(data) : data;
+
+    // 解包 [2B 文件名长度] + [文件名] + [文件内容]
+    const nameLen = new DataView(unpacked.buffer, unpacked.byteOffset, 2).getUint16(0, false);
+    const filename = new TextDecoder().decode(unpacked.subarray(2, 2 + nameLen));
+    const fileBytes = unpacked.subarray(2 + nameLen);
+
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = URL.createObjectURL(new Blob([fileBytes]));
+    dl.href = lastUrl; dl.download = filename; dl.style.display = 'inline-block';
+    dl.click();
+    const segInfo = metaSegTotal > 1 ? ` (${metaSegTotal}段)` : '';
+    info.textContent = `✅ 全部完成${segInfo}! 文件: ${filename} (${fileBytes.length}B) | 耗时: ${elapsed}s`;
+  } catch (err) {
+    info.textContent = `❌ 解包失败: ${err.message}，请点击重置后重试`;
+  }
+}
+
+document.getElementById('start').onclick = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } });
+    vid.srcObject = stream; scanning = true; requestAnimationFrame(scanLoop);
+  } catch (err) {
+    info.textContent = `无法开启摄像头: ${err.message}（请确保使用 HTTPS 或 localhost）`;
+  }
+};
+function applyMode(nextMode) {
+  mode = nextMode === 'single' ? 'single' : 'grid';
+  modeBtn.textContent = mode === 'grid' ? '模式: 2×2 四码' : '模式: 1×1 单码';
+  camEl.classList.toggle('grid', mode === 'grid');
+  diag.textContent = '';
+  try { localStorage.setItem('qr1_mode', mode); } catch {}
+}
+try { applyMode(localStorage.getItem('qr1_mode') || 'grid'); } catch { applyMode('grid'); }
+modeBtn.onclick = () => {
+  applyMode(mode === 'grid' ? 'single' : 'grid');
+};
+document.getElementById('reset').onclick = () => {
+  resetAllSegments(); startTime = 0; rejectCount = 0; bar.style.width = '0%'; dl.style.display = 'none';
+  info.textContent = '已重置，请对准二维码';
+  diag.textContent = '';
+  if (!scanning && vid.srcObject) { scanning = true; requestAnimationFrame(scanLoop); }
+};
+</script>
+</body>
+</html>

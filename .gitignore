@@ -1,0 +1,11 @@
+# 运行时缓存与临时文件
+.qr_cache/
+*.tmp
+
+# 构建产物
+pc-receiver/*.exe
+
+# 测试传输文件
+*.zip
+test.pdf
+pc-receiver/*.pdf
