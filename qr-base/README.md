@@ -23,10 +23,13 @@ qr-base/
 
 ### 方式二：命令行调用
 ```bash
-# 编码文件（默认输出 <原文件名>_bs.txt）
+# 编码文件（默认同时输出 <原文件名>_bs.txt 与可调节展示页 <原文件名>.html）
 node server.js <文件路径>
 
-# 直接编码文本（默认输出 text_bs.txt）
+# 仅输出 TXT（跳过生成 HTML）
+node server.js <文件路径> --no-html
+
+# 直接编码文本（默认输出 text_bs.txt 与 text.html）
 node server.js -t "需要编码的文本内容"
 
 # 从管道标准输入编码

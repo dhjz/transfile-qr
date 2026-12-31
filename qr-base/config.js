@@ -48,4 +48,8 @@ module.exports = {
   // 输出文件名是否包含参数后缀（如 test.txt.base32.light_bs.txt），仅在 output 留空或为目录时生效
   // false -> test.txt_bs.txt（与页面下载命名一致）
   includeSpecInName: false,
+
+  // true  -> 额外生成一个独立可调节展示页 <原文件名>.html（双击直接铺满白底并带字号/宽度/字距/行高/加粗/实时字数提示词控制栏）
+  // false -> 仅输出 _bs.txt 文本文件
+  exportHtml: true,
 };

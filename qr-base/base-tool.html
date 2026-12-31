@@ -64,11 +64,36 @@ textarea.code::placeholder { color: #94a3b8; font-family: -apple-system, BlinkMa
 .toast.show { opacity: 1; }
 .zen-overlay { position: fixed; inset: 0; z-index: 150; background: #fff; padding: 8px 10px; overflow: auto; display: flex; flex-direction: column; }
 .zen-overlay.zen-clean .zen-bar { opacity: 0; pointer-events: none; }
-.zen-text { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 22px; line-height: 1.25; letter-spacing: 0.02em; color: #000; font-weight: 500; user-select: text; }
-.zen-bar { position: fixed; right: 18px; bottom: 18px; z-index: 160; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(255,255,255,.94); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); backdrop-filter: blur(8px); transition: opacity .18s; }
-.zen-bar .btn { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 999px; }
-.zen-bar input[type="range"] { width: 110px; accent-color: var(--accent); cursor: pointer; }
-.zen-val { min-width: 38px; text-align: center; font-size: 12px; font-family: ui-monospace, monospace; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.zen-text { margin: 0 auto; width: 100%; max-width: 100%; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 20px; line-height: 1.2; letter-spacing: 0.4px; color: #000; font-weight: 500; user-select: text; }
+.zen-text.bold { font-weight: 700; }
+textarea.code.bold { font-weight: 700; }
+.zen-bar { position: fixed; right: 14px; bottom: 14px; z-index: 160; max-width: calc(100vw - 28px); flex-wrap: wrap; display: inline-flex; align-items: center; gap: 5px 6px; padding: 6px 10px; border-radius: 14px; background: rgba(255,255,255,.95); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); backdrop-filter: blur(8px); transition: opacity .18s; }
+.zen-bar .btn { height: 26px; padding: 0 8px; font-size: 12px; border-radius: 999px; }
+.zen-bar .btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.zen-bar input[type="range"] { width: 82px; accent-color: var(--accent); cursor: pointer; }
+.zen-sep { width: 1px; height: 18px; background: var(--border); flex-shrink: 0; }
+.zen-lbl { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.zen-val { min-width: 36px; text-align: center; font-size: 11.5px; font-family: ui-monospace, monospace; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.zen-stat-btn { height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid #99f6e4; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-family: ui-monospace, monospace; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+.zen-stat-btn:hover { background: #ccfbf1; }
+.btn-prompt { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid #99f6e4; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.btn-prompt:hover:not(:disabled) { background: #ccfbf1; }
+.btn-xs.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.link-stat { border: none; background: transparent; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+.link-stat.err { color: var(--danger); }
+.link-stat:hover { opacity: .8; }
+.modal-mask { position: fixed; inset: 0; z-index: 180; background: rgba(15,23,42,.38); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 18px; }
+.modal-card { width: min(640px, 100%); max-height: 82vh; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 50px -12px rgba(15,23,42,.25); display: flex; flex-direction: column; overflow: hidden; }
+.modal-head { flex-shrink: 0; padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--surface-sub); }
+.modal-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.modal-sub { font-size: 12px; color: var(--text-3); font-family: ui-monospace, monospace; }
+.modal-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.modal-foot { flex-shrink: 0; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface-sub); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.issue-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.issue-table th, .issue-table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.issue-table th { background: var(--surface-sub); color: var(--text-3); font-weight: 600; }
+.issue-table td.mono { font-family: ui-monospace, monospace; color: var(--text-2); white-space: nowrap; }
+.issue-table td.ctx { font-family: var(--mono); font-size: 12px; color: var(--text-2); word-break: break-all; }
 .font-ctrl { display: inline-flex; align-items: center; gap: 4px; }
 .font-ctrl .btn-xs { height: 24px; min-width: 24px; padding: 0 6px; font-size: 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .font-ctrl .btn-xs:hover:not(:disabled) { background: var(--surface-sub); border-color: var(--text-3); }
@@ -108,6 +133,7 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: ui-monospace, monospace; b
       <span id="encStatus" class="pill">输入文本或拖入文件</span>
       <span id="encCompPill" class="pill hidden"></span>
       <span id="encEffPill" class="pill hidden"></span>
+      <button type="button" class="btn-prompt hidden" id="encPromptBtn" title="点击复制防漏字 AI 抄写提示词">复制 AI 提示词</button>
     </div>
     <div class="tb-group">
       <select id="encMode" title="编码字符集">
@@ -170,11 +196,12 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: ui-monospace, monospace; b
         <div class="pane-title">编码结果（OCR 文本）</div>
         <div class="pane-head-right">
           <div class="pane-meta" id="encOutMeta">Crockford's Base32 · 轻度纠错</div>
-          <div class="font-ctrl" title="调整编码结果字号">
+          <div class="font-ctrl" title="调整编码结果字号、加粗或全屏">
+            <button type="button" class="btn-xs" id="outBoldBtn" title="切换加粗（抗 JPG 压缩）">B</button>
             <button type="button" class="btn-xs" id="outFontDec" title="缩小字号">A-</button>
             <span class="fval" id="outFontVal">15px</span>
             <button type="button" class="btn-xs" id="outFontInc" title="放大字号">A+</button>
-            <button type="button" class="btn-xs" id="encZenInline" disabled title="一键全屏展示 (快捷键 F)">全屏</button>
+            <button type="button" class="btn-xs" id="encZenInline" disabled title="视口内全屏展示 (快捷键 F)">全屏</button>
           </div>
         </div>
       </div>
@@ -256,13 +283,50 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: ui-monospace, monospace; b
 <div id="zenOverlay" class="zen-overlay hidden">
   <pre id="zenText" class="zen-text"></pre>
   <div id="zenBar" class="zen-bar">
+    <button type="button" class="zen-stat-btn" id="zenStatBtn" title="实时每行/总字符数 · 点击复制 AI 防漏字抄写提示词">- 字/行 · - 字</button>
+    <span class="zen-sep"></span>
+    <button type="button" class="btn" id="zenBoldBtn" title="切换加粗（抗 JPG 压缩）">加粗</button>
+    <span class="zen-sep"></span>
+    <span class="zen-lbl">字号</span>
     <button type="button" class="btn" id="zenFontDec" title="缩小字号 (-)">−</button>
-    <input type="range" id="zenFontRange" min="8" max="72" step="1" value="22" title="拖动调整全屏字号">
+    <input type="range" id="zenFontRange" min="8" max="72" step="1" value="20" title="拖动调整全屏字号">
     <button type="button" class="btn" id="zenFontInc" title="放大字号 (+)">+</button>
-    <span class="zen-val" id="zenFontVal">22px</span>
-    <button type="button" class="btn" id="zenFitBtn" title="自动计算铺满当前屏幕的最大字号">自适应</button>
+    <span class="zen-val" id="zenFontVal">20px</span>
+    <span class="zen-sep"></span>
+    <span class="zen-lbl">宽度</span>
+    <input type="range" id="zenWidthRange" min="25" max="100" step="1" value="100" title="拖动调整整体文本宽度">
+    <span class="zen-val" id="zenWidthVal">100%</span>
+    <span class="zen-sep"></span>
+    <span class="zen-lbl">字距</span>
+    <button type="button" class="btn" id="zenGapDec" title="缩小字间距 (-0.1px)">−</button>
+    <span class="zen-val" id="zenGapVal">0.4px</span>
+    <button type="button" class="btn" id="zenGapInc" title="放大字间距 (+0.1px)">+</button>
+    <span class="zen-sep"></span>
+    <span class="zen-lbl">行高</span>
+    <button type="button" class="btn" id="zenLHDec" title="缩小行高 (-0.1)">−</button>
+    <span class="zen-val" id="zenLHVal">1.2</span>
+    <button type="button" class="btn" id="zenLHInc" title="放大行高 (+0.1)">+</button>
+    <span class="zen-sep"></span>
+    <button type="button" class="btn" id="zenFitBtn" title="自动计算铺满当前视口的最大字号">自适应</button>
     <button type="button" class="btn" id="zenHideBtn" title="隐藏工具栏便于纯净截图 (快捷键 H)">隐藏栏</button>
     <button type="button" class="btn btn-primary" id="zenExitBtn" title="退出全屏 (快捷键 ESC)">退出</button>
+  </div>
+</div>
+
+<div id="lineModal" class="modal-mask hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">行长异常检测（疑似漏字 / 多字）</div>
+        <div class="modal-sub" id="lineModalSub">-</div>
+      </div>
+      <button type="button" class="btn" id="lineCloseBtn" title="关闭 (ESC)">关闭</button>
+    </div>
+    <div class="modal-body" id="lineModalBody"></div>
+    <div class="modal-foot">
+      <span class="modal-sub">漏 1 个字或重复字被吞会导致后续全部错位，RS 无法修复</span>
+      <button type="button" class="btn btn-primary" id="lineCopyBtn">复制明细</button>
+    </div>
   </div>
 </div>
 
@@ -855,13 +919,18 @@ const encMode = document.getElementById('encMode'), encEcc = document.getElement
 const encWrap = document.getElementById('encWrap'), encGroup = document.getElementById('encGroup');
 const encComp = document.getElementById('encComp');
 const encStatus = document.getElementById('encStatus'), encCompPill = document.getElementById('encCompPill'), encEffPill = document.getElementById('encEffPill');
+const encPromptBtn = document.getElementById('encPromptBtn');
 const encSave = document.getElementById('encSave'), encCopy = document.getElementById('encCopy'), encZen = document.getElementById('encZen');
 const encZenInline = document.getElementById('encZenInline');
-const outFontDec = document.getElementById('outFontDec'), outFontInc = document.getElementById('outFontInc'), outFontVal = document.getElementById('outFontVal');
+const outBoldBtn = document.getElementById('outBoldBtn'), outFontDec = document.getElementById('outFontDec'), outFontInc = document.getElementById('outFontInc'), outFontVal = document.getElementById('outFontVal');
 const encOutMeta = document.getElementById('encOutMeta'), encOutFootLeft = document.getElementById('encOutFootLeft'), encOutFootRight = document.getElementById('encOutFootRight');
 const encInFoot = document.getElementById('encInFoot'), encOutName = document.getElementById('encOutName');
 const zenOverlay = document.getElementById('zenOverlay'), zenText = document.getElementById('zenText'), zenBar = document.getElementById('zenBar');
+const zenStatBtn = document.getElementById('zenStatBtn'), zenBoldBtn = document.getElementById('zenBoldBtn');
 const zenFontDec = document.getElementById('zenFontDec'), zenFontInc = document.getElementById('zenFontInc'), zenFontRange = document.getElementById('zenFontRange'), zenFontVal = document.getElementById('zenFontVal');
+const zenWidthRange = document.getElementById('zenWidthRange'), zenWidthVal = document.getElementById('zenWidthVal');
+const zenGapDec = document.getElementById('zenGapDec'), zenGapInc = document.getElementById('zenGapInc'), zenGapVal = document.getElementById('zenGapVal');
+const zenLHDec = document.getElementById('zenLHDec'), zenLHInc = document.getElementById('zenLHInc'), zenLHVal = document.getElementById('zenLHVal');
 const zenFitBtn = document.getElementById('zenFitBtn'), zenHideBtn = document.getElementById('zenHideBtn'), zenExitBtn = document.getElementById('zenExitBtn');
 
 let encFileState = null; // { name, bytes }
@@ -930,6 +999,8 @@ async function refreshEncode() {
       encStatus.className = 'pill'; encStatus.textContent = '输入文本或拖入文件';
       encCompPill.classList.add('hidden');
       encEffPill.classList.add('hidden');
+      encPromptBtn.classList.add('hidden');
+      lastRawOutLen = 0; lastLineMetrics = null;
       encSave.disabled = encCopy.disabled = encZen.disabled = encZenInline.disabled = true;
       return;
     }
@@ -988,13 +1059,16 @@ async function refreshEncode() {
   encCompPill.textContent = compressed
     ? `原 ${rawSz} → 压缩 ${compSz} (${ratio})`
     : `原 ${rawSz} · 未压缩`;
+  lastRawOutLen = rawOut.length;
   encEffPill.classList.remove('hidden');
   encEffPill.textContent = `实际 ${rawOut.length.toLocaleString()} 字符 · 效率 ${effPct}% vs Base64`;
+  encPromptBtn.classList.remove('hidden');
   encOutFootLeft.innerHTML = compressed
     ? `原 <b>${rawSz}</b> → 压缩 <b>${compSz}</b> (${ratio}) · 纠错：<b>${rs ? rs.spec : 'CRC32'}</b>`
     : `原 <b>${rawSz}</b>（未压缩） · 纠错：<b>${rs ? rs.spec : 'CRC32'}</b>`;
   encOutFootRight.innerHTML = `实际编码 <b>${rawOut.length.toLocaleString()}</b> 字符${fmtExtra}`;
   encSave.disabled = encCopy.disabled = encZen.disabled = encZenInline.disabled = false;
+  updatePromptUI();
 }
 
 document.getElementById('encPick').onclick = () => encFile.click();
@@ -1022,15 +1096,112 @@ encSave.onclick = () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast(`已下载 ${encOutFileName}`);
 };
-// === 字号与全屏 OCR 展示 ===
+// === 字号、加粗、宽度、字距、行高与视口内全屏（全部持久化至 localStorage） ===
 const FONT_MIN = 8, FONT_MAX = 72;
-let outFontSize = 15, zenFontSize = 22;
+const WIDTH_MIN = 25, WIDTH_MAX = 100;
+const GAP_MIN = -1.0, GAP_MAX = 12.0;
+const LH_MIN = 1.0, LH_MAX = 2.5;
+const round1 = n => Math.round(n * 10) / 10;
+
+let outFontSize = 15, zenFontSize = 20, isBold = false;
+let zenWidth = 100, zenGap = 0.4, zenLH = 1.2;
+let lastRawOutLen = 0, lastLineMetrics = null;
 try {
   const so = Number(localStorage.getItem('qr_base_out_font'));
   if (so >= FONT_MIN && so <= FONT_MAX) outFontSize = so;
   const sz = Number(localStorage.getItem('qr_base_zen_font'));
   if (sz >= FONT_MIN && sz <= FONT_MAX) zenFontSize = sz;
+  isBold = localStorage.getItem('qr_base_bold') === '1';
+  const sw = Number(localStorage.getItem('qr_base_zen_width'));
+  if (sw >= WIDTH_MIN && sw <= WIDTH_MAX) zenWidth = sw;
+  const sgRaw = localStorage.getItem('qr_base_zen_gap');
+  if (sgRaw !== null && !Number.isNaN(Number(sgRaw))) {
+    const sg = Number(sgRaw);
+    if (sg >= GAP_MIN && sg <= GAP_MAX) zenGap = round1(sg);
+  }
+  const sl = Number(localStorage.getItem('qr_base_zen_lh'));
+  if (sl >= LH_MIN && sl <= LH_MAX) zenLH = round1(sl);
 } catch {}
+
+function measureVisualLines(el) {
+  const text = el.textContent || '';
+  if (!text) return null;
+  const explicit = text.split('\n');
+  if (explicit.length > 1) {
+    const counts = explicit.map(l => l.replace(/\s+/g, '').length);
+    return { perLine: counts[0], lines: counts.length, lastLen: counts[counts.length - 1], total: counts.reduce((a, b) => a + b, 0) };
+  }
+  const total = text.replace(/\s+/g, '').length;
+  const node = el.firstChild;
+  if (!node || node.nodeType !== 3 || !node.length) return { perLine: total, lines: 1, lastLen: total, total };
+  const range = document.createRange();
+  range.setStart(node, 0); range.setEnd(node, 1);
+  const firstRect = range.getClientRects()[0];
+  if (!firstRect) return { perLine: total, lines: 1, lastLen: total, total };
+  const y0 = firstRect.top;
+  let lo = 1, hi = node.length, cut = node.length;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    range.setStart(node, mid - 1); range.setEnd(node, mid);
+    const r = range.getClientRects()[0];
+    if (r && Math.abs(r.top - y0) < firstRect.height * 0.5) { cut = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  const perLine = text.slice(0, cut).replace(/\s+/g, '').length || total;
+  const lines = perLine > 0 ? Math.ceil(total / perLine) : 1;
+  return { perLine, lines, lastLen: total - (lines - 1) * perLine, total };
+}
+function buildAiPrompt(m) {
+  if (!m || !m.total) return '';
+  if (m.lines <= 1) return `严格逐字抄写，特别注意保留连续重复字符（如 99、MM、BB），共 1 行，总共 ${m.total} 字符。`;
+  const lastTip = m.lastLen === m.perLine ? '' : `（最后一行 ${m.lastLen} 字符除外）`;
+  return `严格逐字抄写，特别注意保留连续重复字符（如 99、MM、BB），每行必须恰好 ${m.perLine} 个字符${lastTip}，总共 ${m.total} 字符。`;
+}
+function updatePromptUI() {
+  if (!lastRawOutLen) return;
+  let m = null;
+  if (!zenOverlay.classList.contains('hidden')) {
+    m = measureVisualLines(zenText);
+    if (m) lastLineMetrics = m;
+  } else if (lastLineMetrics && lastLineMetrics.total === lastRawOutLen) {
+    m = lastLineMetrics;
+  } else {
+    const lw = Number(encWrap.value) || 0;
+    if (lw > 0) {
+      const lines = Math.ceil(lastRawOutLen / lw);
+      m = { perLine: lw, lines, lastLen: lastRawOutLen - (lines - 1) * lw, total: lastRawOutLen };
+    } else {
+      m = { perLine: 0, lines: 0, lastLen: 0, total: lastRawOutLen };
+    }
+  }
+  if (m && m.perLine > 0) {
+    zenStatBtn.textContent = `${m.perLine}字/行 · ${m.lines}行 · ${m.total}字`;
+    encPromptBtn.textContent = `复制提示词 (${m.perLine}字/行 · 共${m.total}字)`;
+    encPromptBtn.title = buildAiPrompt(m);
+  } else {
+    zenStatBtn.textContent = `共 ${lastRawOutLen} 字`;
+    encPromptBtn.textContent = `复制提示词 (共${lastRawOutLen}字)`;
+    encPromptBtn.title = `严格逐字抄写，特别注意保留连续重复字符（如 99、MM、BB），总共 ${lastRawOutLen} 字符。`;
+  }
+}
+async function copyCurrentPrompt() {
+  if (!lastRawOutLen) return;
+  updatePromptUI();
+  const m = (lastLineMetrics && lastLineMetrics.total === lastRawOutLen)
+    ? lastLineMetrics
+    : (() => {
+        const lw = Number(encWrap.value) || 0;
+        if (lw > 0) {
+          const lines = Math.ceil(lastRawOutLen / lw);
+          return { perLine: lw, lines, lastLen: lastRawOutLen - (lines - 1) * lw, total: lastRawOutLen };
+        }
+        return { perLine: 0, lines: 0, lastLen: 0, total: lastRawOutLen };
+      })();
+  const txt = m.perLine > 0 ? buildAiPrompt(m) : `严格逐字抄写，特别注意保留连续重复字符（如 99、MM、BB），总共 ${m.total} 字符。`;
+  showToast(await copyTextSafe(txt) ? '已复制 AI 抄写提示词' : '复制失败');
+}
+encPromptBtn.onclick = copyCurrentPrompt;
+zenStatBtn.onclick = copyCurrentPrompt;
 
 function applyOutFont(px) {
   outFontSize = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(px)));
@@ -1044,39 +1215,75 @@ function applyZenFont(px) {
   zenFontRange.value = String(zenFontSize);
   zenFontVal.textContent = zenFontSize + 'px';
   try { localStorage.setItem('qr_base_zen_font', String(zenFontSize)); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function applyZenWidth(pct) {
+  zenWidth = Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, Math.round(pct)));
+  zenText.style.width = zenWidth + '%';
+  zenWidthRange.value = String(zenWidth);
+  zenWidthVal.textContent = zenWidth + '%';
+  try { localStorage.setItem('qr_base_zen_width', String(zenWidth)); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function applyZenGap(px) {
+  zenGap = round1(Math.max(GAP_MIN, Math.min(GAP_MAX, px)));
+  zenText.style.letterSpacing = zenGap.toFixed(1) + 'px';
+  zenGapVal.textContent = zenGap.toFixed(1) + 'px';
+  try { localStorage.setItem('qr_base_zen_gap', zenGap.toFixed(1)); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function applyZenLH(lh) {
+  zenLH = round1(Math.max(LH_MIN, Math.min(LH_MAX, lh)));
+  zenText.style.lineHeight = zenLH.toFixed(1);
+  zenLHVal.textContent = zenLH.toFixed(1);
+  try { localStorage.setItem('qr_base_zen_lh', zenLH.toFixed(1)); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function applyBold(on) {
+  isBold = !!on;
+  encOutput.classList.toggle('bold', isBold);
+  zenText.classList.toggle('bold', isBold);
+  outBoldBtn.classList.toggle('on', isBold);
+  zenBoldBtn.classList.toggle('on', isBold);
+  try { localStorage.setItem('qr_base_bold', isBold ? '1' : '0'); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
 }
 function fitZenFont() {
   if (!encResultText || zenOverlay.classList.contains('hidden')) return;
   const cs = getComputedStyle(zenOverlay);
   const availH = zenOverlay.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  const availW = zenOverlay.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const availW = (zenOverlay.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) * (zenWidth / 100);
   let lo = FONT_MIN, hi = FONT_MAX, best = FONT_MIN;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     zenText.style.fontSize = mid + 'px';
-    if (zenText.scrollHeight <= availH && zenText.scrollWidth <= availW) {
-      best = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
+    if (zenText.scrollHeight <= availH && zenText.scrollWidth <= availW + 1) { best = mid; lo = mid + 1; }
+    else hi = mid - 1;
   }
   applyZenFont(best);
   showToast(`已自适应字号：${best}px`);
 }
 applyOutFont(outFontSize);
 applyZenFont(zenFontSize);
+applyZenWidth(zenWidth);
+applyZenGap(zenGap);
+applyZenLH(zenLH);
+applyBold(isBold);
 
+outBoldBtn.onclick = () => applyBold(!isBold);
+zenBoldBtn.onclick = () => applyBold(!isBold);
 outFontDec.onclick = () => applyOutFont(outFontSize - (outFontSize > 24 ? 2 : 1));
 outFontInc.onclick = () => applyOutFont(outFontSize + (outFontSize >= 24 ? 2 : 1));
 zenFontDec.onclick = () => applyZenFont(zenFontSize - (zenFontSize > 24 ? 2 : 1));
 zenFontInc.onclick = () => applyZenFont(zenFontSize + (zenFontSize >= 24 ? 2 : 1));
 zenFontRange.oninput = () => applyZenFont(Number(zenFontRange.value));
+zenWidthRange.oninput = () => applyZenWidth(Number(zenWidthRange.value));
+zenGapDec.onclick = () => applyZenGap(zenGap - 0.1);
+zenGapInc.onclick = () => applyZenGap(zenGap + 0.1);
+zenLHDec.onclick = () => applyZenLH(zenLH - 0.1);
+zenLHInc.onclick = () => applyZenLH(zenLH + 0.1);
 zenFitBtn.onclick = fitZenFont;
-zenHideBtn.onclick = () => {
-  zenOverlay.classList.add('zen-clean');
-  showToast('已隐藏工具栏 · 按 H 恢复 / ESC 退出', 2000);
-};
+zenHideBtn.onclick = () => { zenOverlay.classList.add('zen-clean'); showToast('已隐藏工具栏 · 按 H 恢复 / ESC 退出', 2000); };
 zenBar.addEventListener('click', e => e.stopPropagation());
 
 function toggleZen(on) {
@@ -1086,9 +1293,13 @@ function toggleZen(on) {
     zenOverlay.classList.remove('zen-clean');
     zenText.textContent = encResultText;
     applyZenFont(zenFontSize);
-    showToast('+/- 调字号 · Ctrl+滚轮缩放 · H 隐藏栏 · ESC 退出', 2400);
+    requestAnimationFrame(updatePromptUI);
+    showToast('点击左侧字数标签可复制 AI 提示词 · H 隐藏栏 · ESC 退出', 2400);
   }
 }
+window.addEventListener('resize', () => {
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+});
 zenOverlay.addEventListener('wheel', e => {
   if (e.ctrlKey && !zenOverlay.classList.contains('hidden')) {
     e.preventDefault();
@@ -1105,7 +1316,53 @@ const decFile = document.getElementById('decFile'), decForceEnc = document.getEl
 const decStatus = document.getElementById('decStatus'), decDl = document.getElementById('decDl'), decCopyBtn = document.getElementById('decCopyBtn');
 const decPreviewEmpty = document.getElementById('decPreviewEmpty'), decPreviewMeta = document.getElementById('decPreviewMeta');
 const decInFoot = document.getElementById('decInFoot');
-let decTimer = null, decRunSeq = 0, decDlUrl = null, decDecodedText = '';
+let decTimer = null, decRunSeq = 0, decDlUrl = null, decDecodedText = '', lastLineAnomaly = null;
+
+function detectLineAnomalies(raw) {
+  const lines = raw.replace(/\r/g, '').split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (lines.length < 3) return null;
+  const counts = lines.map(l => l.replace(/\s+/g, '').length);
+  const body = counts.slice(0, -1).filter(n => n > 0);
+  if (body.length < 2) return null;
+  const freq = new Map();
+  let modeLen = body[0], modeCnt = 0;
+  for (const n of body) {
+    const c = (freq.get(n) || 0) + 1;
+    freq.set(n, c);
+    if (c > modeCnt) { modeCnt = c; modeLen = n; }
+  }
+  if (modeCnt < 2 || modeCnt / body.length < 0.5) return null;
+  const bad = [];
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (counts[i] !== modeLen) {
+      bad.push({ line: i + 1, actual: counts[i], expected: modeLen, diff: counts[i] - modeLen, text: lines[i] });
+    }
+  }
+  return bad.length ? { modeLen, totalLines: lines.length, bad } : null;
+}
+function escHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+const lineModal = document.getElementById('lineModal'), lineModalSub = document.getElementById('lineModalSub'), lineModalBody = document.getElementById('lineModalBody');
+let lastLineCopyText = '';
+function openLineModal() {
+  const info = lastLineAnomaly;
+  if (!info) return;
+  lineModalSub.textContent = `主流每行 ${info.modeLen} 字符 · 发现 ${info.bad.length} 行异常（已排除末行）`;
+  const rows = info.bad.map(it => {
+    const tag = it.diff < 0 ? `少 ${-it.diff} 字` : `多 ${it.diff} 字`;
+    const preview = it.text.length > 36 ? it.text.slice(0, 18) + ' … ' + it.text.slice(-14) : it.text;
+    return `<tr><td class="mono">第 ${it.line} 行</td><td class="mono" style="color:var(--danger);font-weight:600">${it.actual} / ${it.expected}（${tag}）</td><td class="ctx">${escHtml(preview)}</td></tr>`;
+  }).join('');
+  lineModalBody.innerHTML = `<table class="issue-table"><thead><tr><th>行号</th><th>实际 / 期望</th><th>该行预览</th></tr></thead><tbody>${rows}</tbody></table>`;
+  lastLineCopyText = [`[行长异常：期望 ${info.modeLen} 字/行]`, ...info.bad.map(it => `  第${it.line}行  ${it.actual}/${it.expected} (${it.diff < 0 ? '少' + (-it.diff) : '多' + it.diff}字)  ${it.text}`)].join('\n');
+  lineModal.classList.remove('hidden');
+}
+function closeLineModal() { lineModal.classList.add('hidden'); }
+document.getElementById('lineCloseBtn').onclick = closeLineModal;
+lineModal.addEventListener('click', e => { if (e.target === lineModal) closeLineModal(); });
+document.getElementById('lineCopyBtn').onclick = async () => {
+  if (lastLineCopyText) showToast(await copyTextSafe(lastLineCopyText) ? '已复制行长异常明细' : '复制失败');
+};
 
 function resetDecResult(msg = '等待编码文本（支持粘贴 / 拖拽 / 上传）', cls = 'pill') {
   decStatus.className = cls; decStatus.textContent = msg;
@@ -1130,7 +1387,15 @@ async function runDecode() {
   const seq = ++decRunSeq;
   const raw = decInput.value;
   const compactLen = raw.replace(/\s+/g, '').length;
-  decInFoot.innerHTML = `已输入 <b>${raw.length.toLocaleString()}</b> 字符（去空白后 <b>${compactLen.toLocaleString()}</b>）`;
+  lastLineAnomaly = detectLineAnomalies(raw);
+  const footParts = [`已输入 <b>${raw.length.toLocaleString()}</b> 字符（去空白后 <b>${compactLen.toLocaleString()}</b>）`];
+  if (lastLineAnomaly) {
+    const label = lastLineAnomaly.bad.length === 1
+      ? `⚠ 第 ${lastLineAnomaly.bad[0].line} 行${lastLineAnomaly.bad[0].diff < 0 ? '少' : '多'} ${Math.abs(lastLineAnomaly.bad[0].diff)} 字 (${lastLineAnomaly.bad[0].actual}/${lastLineAnomaly.modeLen})`
+      : `⚠ ${lastLineAnomaly.bad.length} 行长度异常（期望 ${lastLineAnomaly.modeLen} 字/行）`;
+    footParts.push(`<button type="button" class="link-stat err" onclick="openLineModal()" title="点击查看异常行明细">${label}</button>`);
+  }
+  decInFoot.innerHTML = footParts.join(' · ');
   if (!compactLen) { resetDecResult(); return; }
 
   const res = await autoDecode(raw, decForceEnc.value);
@@ -1256,6 +1521,10 @@ document.addEventListener('paste', e => {
 document.addEventListener('keydown', e => {
   const tag = (e.target && e.target.tagName) || '';
   const editing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
+  if (!lineModal.classList.contains('hidden')) {
+    if (e.key === 'Escape') closeLineModal();
+    return;
+  }
   const inZen = !zenOverlay.classList.contains('hidden');
   if (inZen) {
     if (e.key === 'Escape') { toggleZen(false); return; }

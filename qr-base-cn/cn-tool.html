@@ -27,6 +27,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC"
 .link-stat { border: none; background: transparent; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
 .link-stat.teal { color: var(--accent); }
 .link-stat.amber { color: var(--amber); }
+.link-stat.err { color: var(--danger); }
 .link-stat:hover { opacity: .8; }
 .issue-sec { display: flex; flex-direction: column; gap: 6px; }
 .issue-sec-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
@@ -1205,11 +1206,19 @@ async function runDecode() {
   const seq = ++decRunSeq;
   const raw = decInput.value;
   const parsed = parseHanzi(raw);
+  parsed.lineAnomaly = detectLineAnomalies(raw);
   lastParsedIssues = parsed;
   const validCnt = parsed.bytes.length - parsed.unknown - parsed.aliasFixed;
   const parts = [`检测到 <b>${validCnt.toLocaleString()}</b> 个有效汉字`];
-  if (parsed.aliasFixed > 0) parts.push(`<button type="button" class="link-stat teal" onclick="openIssueModal('alias')" title="点击查看形近归一明细">${parsed.aliasFixed} 字形近归一</button>`);
-  if (parsed.unknown > 0) parts.push(`<button type="button" class="link-stat amber" onclick="openIssueModal('unknown')" title="点击查看字典外占位明细">${parsed.unknown} 字字典外占位</button>`);
+  if (parsed.lineAnomaly) {
+    const la = parsed.lineAnomaly;
+    const lbl = la.bad.length === 1
+      ? `⚠ 第 ${la.bad[0].line} 行${la.bad[0].diff < 0 ? '少' : '多'} ${Math.abs(la.bad[0].diff)} 字 (${la.bad[0].actual}/${la.modeLen})`
+      : `⚠ ${la.bad.length} 行长度异常 (期望 ${la.modeLen})`;
+    parts.push(`<button type="button" class="link-stat err" onclick="openIssueModal()" title="点击查看异常行明细">${lbl}</button>`);
+  }
+  if (parsed.aliasFixed > 0) parts.push(`<button type="button" class="link-stat teal" onclick="openIssueModal()" title="点击查看形近归一明细">${parsed.aliasFixed} 字形近归一</button>`);
+  if (parsed.unknown > 0) parts.push(`<button type="button" class="link-stat amber" onclick="openIssueModal()" title="点击查看字典外占位明细">${parsed.unknown} 字字典外占位</button>`);
   decInFoot.innerHTML = parts.join(' · ');
   if (!parsed.bytes.length) { resetDecResult(); return; }
 
@@ -1357,15 +1366,51 @@ let lastIssueCopyText = '';
 function escHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
+function detectLineAnomalies(raw) {
+  const lines = raw.replace(/\r/g, '').split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (lines.length < 3) return null;
+  const prefixRe = /^\s*\d{1,5}\s*[:：|、.\-]\s*/;
+  const counts = lines.map(l => l.replace(prefixRe, '').replace(/\s+/g, '').length);
+  const body = counts.slice(0, -1).filter(n => n > 0);
+  if (body.length < 2) return null;
+  const freq = new Map();
+  let modeLen = body[0], modeCnt = 0;
+  for (const n of body) {
+    const c = (freq.get(n) || 0) + 1;
+    freq.set(n, c);
+    if (c > modeCnt) { modeCnt = c; modeLen = n; }
+  }
+  if (modeCnt < 2 || modeCnt / body.length < 0.5) return null;
+  const bad = [];
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (counts[i] !== modeLen) {
+      bad.push({ line: i + 1, actual: counts[i], expected: modeLen, diff: counts[i] - modeLen, text: lines[i] });
+    }
+  }
+  return bad.length ? { modeLen, totalLines: lines.length, bad } : null;
+}
+
 function openIssueModal() {
   const p = lastParsedIssues;
-  if (!p || (!p.unknownList.length && !p.aliasList.length)) {
-    showToast('当前没有字典外或形近归一字符');
+  const la = p && p.lineAnomaly;
+  if (!p || (!la && !p.unknownList.length && !p.aliasList.length)) {
+    showToast('当前没有行长异常、字典外或形近归一字符');
     return;
   }
-  issueModalSub.textContent = `字典外占位 ${p.unknownList.length} 字 · 形近归一 ${p.aliasList.length} 字`;
+  issueModalSub.textContent = `${la ? `行长异常 ${la.bad.length} 行 · ` : ''}字典外占位 ${p.unknownList.length} 字 · 形近归一 ${p.aliasList.length} 字`;
   const sections = [];
   const copyLines = [];
+  if (la) {
+    const rows = la.bad.map(it => {
+      const tag = it.diff < 0 ? `少 ${-it.diff} 字` : `多 ${it.diff} 字`;
+      const preview = it.text.length > 34 ? it.text.slice(0, 16) + ' … ' + it.text.slice(-14) : it.text;
+      return `<tr><td class="mono">第 ${it.line} 行</td><td class="mono" style="color:var(--danger);font-weight:600">${it.actual} / ${it.expected}（${tag}）</td><td class="ctx">${escHtml(preview)}</td></tr>`;
+    }).join('');
+    sections.push(`<div class="issue-sec"><div class="issue-sec-title" style="color:var(--danger)">行长异常（期望 ${la.modeLen} 字/行，共 ${la.bad.length} 行疑似漏/多字）</div><table class="issue-table"><thead><tr><th>行号</th><th>实际 / 期望</th><th>该行预览</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+    copyLines.push(`[行长异常 期望 ${la.modeLen} 字/行]`);
+    la.bad.forEach(it => copyLines.push(`  第${it.line}行  ${it.actual}/${it.expected} (${it.diff < 0 ? '少' + (-it.diff) : '多' + it.diff}字)  ${it.text}`));
+  }
   if (p.unknownList.length) {
     const rows = p.unknownList.map(it =>
       `<tr><td class="hz" style="color:var(--amber)">${escHtml(it.ch)}</td><td class="mono">第 ${it.line} 行 第 ${it.col} 列</td><td class="ctx">${escHtml(it.pre)}<mark>${escHtml(it.ch)}</mark>${escHtml(it.post)}</td></tr>`
