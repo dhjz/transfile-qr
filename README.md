@@ -22,6 +22,9 @@ qr/
 ├── qr-base-cn/                  # 256 汉字字典文本编码（1字=1B + 194形近归一 + RS + 可调HTML）
 │   ├── cn-tool.html             # 离线单文件编码 + 解码（含字典/异常字明细弹窗）
 │   ├── config.js / server.js / run.bat / README.md
+├── qr-char/                     # 黑框自校准字符矩阵（7×9位图 + NCC模板匹配 + RS，免OCR零漏字）
+│   ├── char-tool.html           # 离线单文件生成 + Ctrl+V 截图解码
+│   ├── config.js / server.js / run.bat / README.md
 ├── sender/
 │   ├── server.js                # 零依赖 Node.js 服务（默认端口 6699，占用自动顺延）
 │   ├── sender_qr.html           # 单码 (/single) 与 2×2 QR 网格 (/qr) 发码页
@@ -41,13 +44,14 @@ qr/
 
 ## 子工具一览（单帧 / 文本 OCR 离线方案）
 
-除了主目录的**动态喷泉码**大文件传输外，`qr/` 下还提供三个零依赖、纯离线（单 HTML + `node server.js` / `run.bat` 双模式）的小工具：
+除了主目录的**动态喷泉码**大文件传输外，`qr/` 下还提供四个零依赖、纯离线（单 HTML + `node server.js` / `run.bat` 双模式）的小工具：
 
 | 目录 | 方案 | 特点与能力 | 推荐场景 |
 | --- | --- | --- | --- |
 | [`qr-single/`](qr-single/README.md) | **单帧宽屏彩色矩阵** | `8/16/64` 色 + `deflate-raw` + `RS(255,223)`，单帧压缩载荷最高 **`105.2 KB`** | 一张截图还原中小型文件，最稳最快 |
 | [`qr-base/`](qr-base/README.md) | **英数字 OCR 编码** | `Crockford's Base32`（默认）/ `Base58` / `Base64` + 字符/字节级 RS，输出 `_bs.txt` | 英文/数字白名单 OCR 识别、纯文本拷贝 |
 | [`qr-base-cn/`](qr-base-cn/README.md) | **256 汉字字典编码** | 精选 `4~10` 画 0 形近冲突字（`1 字 = 1 字节`）+ `194` 条形近/繁体归一 + `RS(255,223/205)`，输出 `_cn.txt` 与独立可调展示页 `<原文件名>.html` | 无损 PNG 截图 + 传统 OCR（微信/QQ/Windows OCR/PaddleOCR） |
+| [`qr-char/`](qr-char/README.md) | **黑框自校准字符矩阵** | 黑色定位框 + `48-bit` 元数据行 + 顶部 `32/64` 字自校准模板行（`64` 字含易辨小写+符号，密度 `+20%`）+ `7×9` 位图 + `GF(32/64)` RS，纯前端 `Ctrl+V` 截图 NCC 模板匹配解码（输出 `_ch.png`） | 彻底避免 OCR 漏字/叠字合并，直接贴截图秒解 |
 
 > **OCR 实测经验**：`qr-base-cn` 在无损 PNG（`958×757`、`2,395` 字）下配合**传统 OCR**（硬像素框对齐不漏字）可一把无损还原 **`3.4 KB` 原文件**；请尽量避免转成有损 JPG，且不要让网页端大模型一次性抄写数千个无语义随机字（易漏字/合并叠字导致 RS 全局错位）。
 

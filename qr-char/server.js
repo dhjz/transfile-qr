@@ -1,0 +1,464 @@
+#!/usr/bin/env node
+'use strict';
+
+// 字符矩阵（黑框 + 32字校准行 + 纯前端模板匹配）离线编码 CLI（零依赖）
+// 用法：
+//   编码文件: node server.js <文件路径> [-o <输出PNG路径>]
+//   编码文本: node server.js -t "<文本内容>" [-o <输出PNG路径>]
+//   标准输入: echo "hello" | node server.js -
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+
+// === 加载配置（同目录 config.js） ===
+const cfgPath = path.join(__dirname, 'config.js');
+let userCfg = {};
+if (fs.existsSync(cfgPath)) {
+  delete require.cache[require.resolve(cfgPath)];
+  userCfg = require(cfgPath) || {};
+}
+const CFG = {
+  charset: 'b32',
+  ecc: 'light',
+  cols: 'auto',
+  scale: 2,
+  compress: true,
+  exportTxt: true,
+  output: '',
+  includeSpecInName: false,
+  ...userCfg,
+};
+
+// === 协议常量（与 char-tool.html 保持 100% 一致） ===
+// 帧头 11B: [0..1] MAGIC('QM' 0x51,0x4D) | [2] flags(bit0=comp, bit1=isFile, bit2..3=ecc, bit4=b64) | [3..6] payloadLen BE | [7..10] crc32 BE
+// 元信息行 (META_ROW): 50 个等宽纯黑白块 = [0] 白护边 + [1..48] 48bit元数据 + [49] 白护边
+//   48bit = magic(6b: 0b101011=32字 / 0b101100=64字) | cols(8b) | dataRows(8b) | wireSymLen(16b) | ecc(2b) | crc8(8b)
+const MAGIC_0 = 0x51, MAGIC_1 = 0x4d, HDR_SIZE = 11;
+const FLAG_COMP = 0x01, FLAG_FILE = 0x02, FLAG_B64 = 0x10;
+const ECC_FLAGS = { none: 0x00, light: 0x04, medium: 0x08 };
+const ECC_IDS = { none: 0, light: 1, medium: 2 };
+const ECC_META = {
+  none:   { id: 'none',   label: '仅检错',   flag: ECC_FLAGS.none },
+  light:  { id: 'light',  label: '轻度纠错', flag: ECC_FLAGS.light },
+  medium: { id: 'medium', label: '中度纠错', flag: ECC_FLAGS.medium },
+};
+const META_MAGIC = 0x2b;    // 6-bit 0b101011 (32字 Base32)
+const META_MAGIC_64 = 0x2c; // 6-bit 0b101100 (64字 含小写+符号)
+const B32_ALPHA = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const B64_ALPHA = '0123456789ABCDEFGHJKMNPQRSTVWXYZ=(+^e)%t\\*q$f&#~pm!/@[]byd<>aurn';
+const CHARSETS = {
+  b32: { id: 'b32', label: "Crockford's Base32 (32字)", alpha: B32_ALPHA, bits: 5, metaMagic: META_MAGIC },
+  b64: { id: 'b64', label: '高辨识 64 字 (含小写+符号)', alpha: B64_ALPHA, bits: 6, metaMagic: META_MAGIC_64 },
+};
+const CW = 9, CH = 11; // 7x9 点阵字形 + 四周 1 逻辑像素留白
+
+// 超高辨识度 7×9 点阵字体（最小成对汉明距离 7/63px）
+const FONT_7X9 = {
+  '0': ['.#####.','##...##','##..###','##.###.','###.###','.###.##','###..##','##...##','.#####.'],
+  '1': ['..###..','.####..','##.##..','...##..','...##..','...##..','...##..','...##..','#######'],
+  '2': ['.#####.','##...##','.....##','....##.','..###..','.##....','##.....','##...##','#######'],
+  '3': ['#######','....##.','...##..','..####.','.....##','.....##','##...##','##...##','.#####.'],
+  '4': ['....##.','...###.','..####.','.##.##.','##..##.','#######','....##.','....##.','....##.'],
+  '5': ['#######','##.....','##.....','######.','.....##','.....##','.....##','##...##','.#####.'],
+  '6': ['..####.','.##....','##.....','######.','##...##','##...##','##...##','##...##','.#####.'],
+  '7': ['#######','##...##','.....##','....##.','...##..','..##...','..##...','..##...','..##...'],
+  '8': ['.#####.','##...##','##...##','.##.##.','..###..','.##.##.','##...##','##...##','.#####.'],
+  '9': ['.#####.','##...##','##...##','##...##','.######','.....##','.....##','....##.','.####..'],
+  'A': ['..###..','.##.##.','##...##','##...##','#######','##...##','##...##','##...##','##...##'],
+  'B': ['######.','##...##','##...##','######.','##...##','##...##','##...##','##...##','######.'],
+  'C': ['.######','##.....','##.....','##.....','##.....','##.....','##.....','##.....','.######'],
+  'D': ['#####..','##..##.','##...##','##...##','##...##','##...##','##...##','##..##.','#####..'],
+  'E': ['#######','##.....','##.....','##.....','#####..','##.....','##.....','#######','#######'],
+  'F': ['#######','##.....','##.....','##.....','######.','##.....','##.....','##.....','##.....'],
+  'G': ['.######','##.....','##.....','##.....','##..###','##...##','##...##','##...##','.#####.'],
+  'H': ['##...##','##...##','##...##','##...##','#######','##...##','##...##','##...##','##...##'],
+  'J': ['...####','.....##','.....##','.....##','.....##','##...##','##...##','##...##','.#####.'],
+  'K': ['##...##','##..##.','##.##..','####...','###....','####...','##.##..','##..##.','##...##'],
+  'M': ['###.###','#######','##.#.##','##.#.##','##.#.##','##...##','##...##','##...##','##...##'],
+  'N': ['##...##','###..##','####.##','##.####','##..###','##...##','##...##','##...##','##...##'],
+  'P': ['######.','##...##','##...##','##...##','######.','##.....','##.....','##.....','##.....'],
+  'Q': ['.#####.','##...##','##...##','##...##','##...##','##.#.##','##..##.','.####.#','.....##'],
+  'R': ['######.','##...##','##...##','##...##','######.','##.##..','##..##.','##...##','##...##'],
+  'S': ['.#####.','##...##','##.....','.##....','..###..','....##.','.....##','##...##','.#####.'],
+  'T': ['#######','#######','...##..','...##..','...##..','...##..','...##..','...##..','...##..'],
+  'V': ['##...##','##...##','##...##','##...##','##...##','.##.##.','.##.##.','..###..','...#...'],
+  'W': ['##...##','##...##','##...##','##...##','##.#.##','##.#.##','#######','###.###','##...##'],
+  'X': ['##...##','##...##','.##.##.','..###..','...#...','..###..','.##.##.','##...##','##...##'],
+  'Y': ['##...##','##...##','##...##','.##.##.','..###..','...##..','...##..','...##..','...##..'],
+  'Z': ['#######','.....##','....##.','...##..','..##...','.##....','##.....','##.....','#######'],
+  // 以下为 64 字符模式扩展字形（13 个易辨小写 + 19 个高对比符号，全集最小汉明距离 7/63px）
+  'a': ['.......','.......','.#####.','.....##','.######','##...##','##...##','##..###','.###.##'],
+  'b': ['##.....','##.....','######.','##...##','##...##','##...##','##...##','##...##','######.'],
+  'd': ['.....##','.....##','.######','##...##','##...##','##...##','##...##','##...##','.######'],
+  'e': ['.......','.......','.#####.','##...##','#######','##.....','##.....','##...##','.#####.'],
+  'f': ['..####.','.##..##','.##....','######.','.##....','.##....','.##....','.##....','.##....'],
+  'm': ['.......','.......','##.#.#.','#######','##.#.##','##.#.##','##...##','##...##','##...##'],
+  'n': ['.......','.......','######.','##...##','##...##','##...##','##...##','##...##','##...##'],
+  'p': ['.......','.......','######.','##...##','##...##','######.','##.....','##.....','##.....'],
+  'q': ['.......','.......','.######','##...##','##...##','.######','.....##','.....##','.....##'],
+  'r': ['.......','.......','##.###.','###..##','##.....','##.....','##.....','##.....','##.....'],
+  't': ['..##...','..##...','######.','..##...','..##...','..##...','..##...','..##.##','...###.'],
+  'u': ['.......','.......','##...##','##...##','##...##','##...##','##...##','##..###','.###.##'],
+  'y': ['.......','.......','##...##','##...##','##...##','.######','.....##','##...##','.#####.'],
+  '=': ['.......','#######','#######','.......','.......','.......','#######','#######','.......'],
+  '(': ['...###.','..###..','.##....','.##....','.##....','.##....','.##....','..###..','...###.'],
+  '+': ['.......','...#...','...#...','..###..','#######','..###..','...#...','...#...','.......'],
+  '^': ['...#...','..###..','.##.##.','##...##','##...##','.......','.......','.......','.......'],
+  ')': ['.###...','..###..','....##.','....##.','....##.','....##.','....##.','..###..','.###...'],
+  '%': ['###..##','###.##.','...##..','..##...','..##...','.##..##','##..###','##..###','.......'],
+  '\\':['##.....','.##....','.##....','..##...','...##..','....##.','....##.','.....##','.....##'],
+  '*': ['...#...','##.#.##','.#####.','..###..','.#####.','##.#.##','...#...','.......','.......'],
+  '$': ['..###..','.######','##.###.','.#####.','..###..','.#####.','###..##','######.','..###..'],
+  '&': ['.####..','##..##.','##..##.','.####..','##.##.#','##..###','##...##','##..###','.###.##'],
+  '#': ['.##.##.','.##.##.','#######','.##.##.','.##.##.','#######','.##.##.','.##.##.','.......'],
+  '~': ['.......','.##..#.','####.##','####.##','#..###.','.......','.......','.......','.......'],
+  '!': ['..###..','..###..','..###..','..###..','..###..','..###..','.......','..###..','..###..'],
+  '/': ['.....##','....##.','....##.','...##..','..##...','.##....','.##....','##.....','##.....'],
+  '@': ['.#####.','##...##','##.###.','##.#.##','##.####','##.#...','##.....','##...##','.#####.'],
+  '[': ['.#####.','.###...','.###...','.###...','.###...','.###...','.###...','.###...','.#####.'],
+  ']': ['.#####.','...###.','...###.','...###.','...###.','...###.','...###.','...###.','.#####.'],
+  '<': ['....##.','...##..','..##...','.##....','##.....','.##....','..##...','...##..','....##.'],
+  '>': ['.##....','..##...','...##..','....##.','.....##','....##.','...##..','..##...','.##....'],
+};
+
+// === CRC32 & CRC8 ===
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function crc8(bytes) {
+  let c = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    c ^= bytes[i];
+    for (let k = 0; k < 8; k++) c = (c & 0x80) ? ((c << 1) ^ 0x07) & 0xff : (c << 1) & 0xff;
+  }
+  return c;
+}
+
+// === GF(32) / GF(64) + Reed-Solomon 字符级交织编码 ===
+function createRS(fieldBits, prim, nsym) {
+  const fieldSize = 1 << fieldBits, fieldMax = fieldSize - 1, maxData = fieldMax - nsym;
+  const EXP = new Uint8Array(fieldMax * 2), LOG = new Uint8Array(fieldSize);
+  let x = 1;
+  for (let i = 0; i < fieldMax; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & fieldSize) x ^= prim; }
+  for (let i = fieldMax; i < fieldMax * 2; i++) EXP[i] = EXP[i - fieldMax];
+  const mul = (a, b) => (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+  function polyMul(p, q) {
+    const r = new Uint8Array(p.length + q.length - 1);
+    for (let j = 0; j < q.length; j++) if (q[j]) for (let i = 0; i < p.length; i++) if (p[i]) r[i + j] ^= mul(p[i], q[j]);
+    return r;
+  }
+  let GEN = new Uint8Array([1]);
+  for (let i = 0; i < nsym; i++) GEN = polyMul(GEN, new Uint8Array([1, EXP[i]]));
+  function encodeBlock(data) {
+    const out = new Uint8Array(data.length + nsym);
+    out.set(data, 0);
+    for (let i = 0; i < data.length; i++) {
+      const c = out[i];
+      if (c) for (let j = 1; j < GEN.length; j++) out[i + j] ^= mul(GEN[j], c);
+    }
+    out.set(data, 0);
+    return out;
+  }
+  function encodeInterleaved(syms) {
+    if (!syms.length) return new Uint8Array(0);
+    const blocks = [];
+    let total = 0;
+    for (let off = 0; off < syms.length; off += maxData) {
+      const b = encodeBlock(syms.subarray(off, Math.min(syms.length, off + maxData)));
+      blocks.push(b); total += b.length;
+    }
+    const out = new Uint8Array(total);
+    const maxLen = blocks[0].length;
+    let k = 0;
+    for (let j = 0; j < maxLen; j++) for (let i = 0; i < blocks.length; i++) if (j < blocks[i].length) out[k++] = blocks[i][j];
+    return out;
+  }
+  return { maxData, nsym, fieldMax, maxFix: nsym >> 1, spec: `RS(${fieldMax},${maxData})`, encodeInterleaved };
+}
+const RS_MODES = {
+  b32: { light: createRS(5, 0x25, 4), medium: createRS(5, 0x25, 6) },
+  b64: { light: createRS(6, 0x43, 8), medium: createRS(6, 0x43, 12) },
+};
+
+function bytesToSymbols(bytes, bits) {
+  const mask = (1 << bits) - 1;
+  const symLen = Math.ceil((bytes.length * 8) / bits);
+  const syms = new Uint8Array(symLen);
+  let acc = 0, accBits = 0, si = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    acc = (acc << 8) | bytes[i]; accBits += 8;
+    while (accBits >= bits) { accBits -= bits; syms[si++] = (acc >> accBits) & mask; }
+  }
+  if (accBits > 0) syms[si++] = (acc << (bits - accBits)) & mask;
+  return syms;
+}
+
+function buildFrame(payload, { compressed, isFile, ecc, charset = 'b32' }) {
+  const hdr = new Uint8Array(HDR_SIZE);
+  const hv = new DataView(hdr.buffer);
+  hdr[0] = MAGIC_0; hdr[1] = MAGIC_1;
+  hdr[2] = (compressed ? FLAG_COMP : 0) | (isFile ? FLAG_FILE : 0) | ECC_FLAGS[ecc] | (charset === 'b64' ? FLAG_B64 : 0);
+  hv.setUint32(3, payload.length, false);
+  hv.setUint32(7, 0, false);
+  const crcBuf = new Uint8Array(HDR_SIZE + payload.length);
+  crcBuf.set(hdr, 0); crcBuf.set(payload, HDR_SIZE);
+  hv.setUint32(7, crc32(crcBuf), false);
+  const frame = new Uint8Array(HDR_SIZE + payload.length);
+  frame.set(hdr, 0); frame.set(payload, HDR_SIZE);
+  return frame;
+}
+
+function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32') {
+  // 40-bit payload + 8-bit CRC8 = 48 bits
+  const magic = charset === 'b64' ? META_MAGIC_64 : META_MAGIC;
+  const b = new Uint8Array(5);
+  b[0] = (magic << 2) | ((cols >> 6) & 0x03);
+  b[1] = ((cols & 0x3f) << 2) | ((dataRows >> 6) & 0x03);
+  b[2] = ((dataRows & 0x3f) << 2) | ((wireSymLen >> 14) & 0x03);
+  b[3] = (wireSymLen >> 6) & 0xff;
+  b[4] = ((wireSymLen & 0x3f) << 2) | (ECC_IDS[ecc] & 0x03);
+  const c = crc8(b);
+  const bits = new Uint8Array(48);
+  for (let i = 0; i < 40; i++) bits[i] = (b[i >> 3] >> (7 - (i & 7))) & 1;
+  for (let i = 0; i < 8; i++) bits[40 + i] = (c >> (7 - i)) & 1;
+  return bits;
+}
+
+function pickCols(wireSymLen, colsCfg) {
+  if (colsCfg !== 'auto' && colsCfg) {
+    const c = Math.max(32, Math.min(255, Math.floor(Number(colsCfg) || 64)));
+    return c;
+  }
+  // 目标宽高比 ≈ 1.75:1（贴近 16:9 宽屏），最小 32 列
+  const targetRatio = 1.75;
+  const est = Math.ceil(Math.sqrt((wireSymLen * CH * targetRatio) / CW));
+  const clamped = Math.max(32, Math.min(255, est));
+  // 尽量向上靠齐到 32 的倍数附近以充分利用校准行多副本平均？保持紧致更省面积
+  return clamped;
+}
+
+// === PNG 渲染（纯 JS + zlib，8-bit 灰度 -> RGB 无损 PNG） ===
+function pngChunk(type, data) {
+  const t = Buffer.from(type, 'ascii');
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+  return Buffer.concat([len, t, data, crc]);
+}
+
+function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32') {
+  const cs = CHARSETS[charset] || CHARSETS.b32;
+  const alpha = cs.alpha, alphaLen = alpha.length;
+  const calRows = Math.ceil(alphaLen / cols);
+  const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
+  const Q = 4 * s;         // 外白安静区
+  const B = 3 * s;         // 黑框与分隔条厚度
+  const metaH = 10 * s;    // 元信息行高度
+  const innerW = cols * CW * s;
+  const totalRows = calRows + dataRows;
+  const gridH = totalRows * CH * s;
+  const pw = Q + B + innerW + B + Q;
+  const ph = Q + B + metaH + B + gridH + B + Q;
+
+  // 8-bit 灰度缓冲区（255 = 白，0 = 黑）
+  const img = Buffer.alloc(pw * ph, 255);
+  const fillRect = (x, y, w, h, val) => {
+    const x0 = Math.max(0, x), y0 = Math.max(0, y);
+    const x1 = Math.min(pw, x + w), y1 = Math.min(ph, y + h);
+    for (let yy = y0; yy < y1; yy++) img.fill(val, yy * pw + x0, yy * pw + x1);
+  };
+
+  // 外黑框
+  const bx = Q, by = Q, bw = B + innerW + B, bh = B + metaH + B + gridH + B;
+  fillRect(bx, by, bw, B, 0);
+  fillRect(bx, by + bh - B, bw, B, 0);
+  fillRect(bx, by, B, bh, 0);
+  fillRect(bx + bw - B, by, B, bh, 0);
+
+  const ix0 = bx + B, iy0 = by + B;
+  // 50 等宽块元信息行：[0] 白护边 + [1..48] 元数据 + [49] 白护边
+  const metaBits = buildMetaBits(cols, dataRows, syms.length, ecc, cs.id);
+  for (let i = 0; i < 48; i++) {
+    if (metaBits[i]) {
+      const sx = ix0 + Math.round(((i + 1) * innerW) / 50);
+      const ex = ix0 + Math.round(((i + 2) * innerW) / 50);
+      fillRect(sx, iy0, ex - sx, metaH, 0);
+    }
+  }
+
+  // 分隔黑条
+  const sepY = iy0 + metaH;
+  fillRect(ix0, sepY, innerW, B, 0);
+
+  const gridY0 = sepY + B;
+  const drawGlyph = (sym, r, c) => {
+    const glyph = FONT_7X9[alpha[sym]];
+    const gx = ix0 + (c * CW + 1) * s;
+    const gy = gridY0 + (r * CH + 1) * s;
+    for (let py = 0; py < 9; py++) {
+      const rowStr = glyph[py];
+      for (let px = 0; px < 7; px++) {
+        if (rowStr[px] === '#') fillRect(gx + px * s, gy + py * s, s, s, 0);
+      }
+    }
+  };
+
+  // 顶部校准行（cols >= alphaLen 时重复多组平均抗噪；cols < alphaLen 时换行占 calRows 行）
+  let calCopies = 1;
+  if (cols >= alphaLen) {
+    calCopies = Math.floor(cols / alphaLen);
+    for (let copy = 0; copy < calCopies; copy++) {
+      for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, 0, copy * alphaLen + sym);
+    }
+  } else {
+    for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, Math.floor(sym / cols), sym % cols);
+  }
+
+  // 数据字符
+  for (let k = 0; k < syms.length; k++) {
+    const r = calRows + Math.floor(k / cols);
+    const c = k % cols;
+    drawGlyph(syms[k], r, c);
+  }
+
+  // 打包为 8-bit 灰度 PNG (color type = 0)
+  const stride = 1 + pw;
+  const raw = Buffer.alloc(ph * stride);
+  for (let y = 0; y < ph; y++) {
+    raw[y * stride] = 0;
+    img.copy(raw, y * stride + 1, y * pw, (y + 1) * pw);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(pw, 0); ihdr.writeUInt32BE(ph, 4);
+  ihdr[8] = 8; ihdr[9] = 0; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const idat = zlib.deflateSync(raw, { level: 6 });
+  const png = Buffer.concat([sig, pngChunk('IHDR', ihdr), pngChunk('IDAT', idat), pngChunk('IEND', Buffer.alloc(0))]);
+  return { png, pw, ph, calCopies, calRows };
+}
+
+function fmtBytes(n) {
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function resolveOutPath(outCfg, autoName) {
+  if (!outCfg) return path.join(process.cwd(), autoName);
+  const resolved = path.resolve(outCfg);
+  if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) return path.join(resolved, autoName);
+  if (!path.extname(resolved)) { fs.mkdirSync(resolved, { recursive: true }); return path.join(resolved, autoName); }
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  return resolved;
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  let inputArg = '', outOverride = '', textArg = null, charsetOpt = String(CFG.charset || 'b32').toLowerCase(), eccOpt = CFG.ecc, colsOpt = CFG.cols, scaleOpt = CFG.scale;
+  let compOpt = !!CFG.compress, exportTxtOpt = CFG.exportTxt !== false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if ((a === '-o' || a === '--out') && args[i + 1]) outOverride = args[++i];
+    else if ((a === '-t' || a === '--text') && i + 1 < args.length) textArg = args[++i];
+    else if (a === '--charset' && args[i + 1]) charsetOpt = args[++i].toLowerCase();
+    else if (a === '--ecc' && args[i + 1]) eccOpt = args[++i].toLowerCase();
+    else if (a === '--cols' && args[i + 1]) colsOpt = args[++i];
+    else if (a === '--scale' && args[i + 1]) scaleOpt = Number(args[++i]);
+    else if (a === '--no-comp') compOpt = false;
+    else if (a === '--no-txt') exportTxtOpt = false;
+    else if (a === '-h' || a === '--help') {
+      console.log('用法:');
+      console.log('  编码文件: node server.js <文件路径> [-o <输出PNG路径>]');
+      console.log('  编码文本: node server.js -t "<文本内容>" [-o <输出PNG路径>]');
+      console.log('可选参数: --charset b32|b64   --ecc none|light|medium   --cols auto|<32..255>   --scale 1|2|3   --no-comp   --no-txt');
+      process.exit(0);
+    } else if (!inputArg) inputArg = a;
+  }
+
+  if (!CHARSETS[charsetOpt]) { console.error(`错误: charset 必须是 b32 / b64，当前为 ${charsetOpt}`); process.exit(1); }
+  if (!ECC_META[eccOpt]) { console.error(`错误: ecc 必须是 none / light / medium，当前为 ${eccOpt}`); process.exit(1); }
+  const cs = CHARSETS[charsetOpt];
+
+  let rawBytes, isFile = false, baseName = 'text', labelName = '直接文本输入';
+  if (textArg !== null) rawBytes = Buffer.from(textArg, 'utf8');
+  else if (inputArg === '-') { rawBytes = fs.readFileSync(0); labelName = '标准输入 (stdin)'; }
+  else if (inputArg) {
+    const inputPath = path.resolve(inputArg);
+    if (!fs.existsSync(inputPath) || !fs.statSync(inputPath).isFile()) {
+      console.error(`错误: 文件不存在 -> ${inputPath}`);
+      console.error('提示: 如需直接编码文本，请使用: node server.js -t "<文本内容>"');
+      process.exit(1);
+    }
+    isFile = true; baseName = path.basename(inputPath); labelName = baseName;
+    rawBytes = fs.readFileSync(inputPath);
+  } else {
+    console.log('用法: node server.js <文件路径> | -t "<文本>"');
+    process.exit(1);
+  }
+
+  let packed;
+  if (isFile) {
+    const nb = Buffer.from(baseName, 'utf8');
+    if (nb.length > 65535) { console.error('错误: 文件名过长'); process.exit(1); }
+    packed = new Uint8Array(2 + nb.length + rawBytes.length);
+    new DataView(packed.buffer).setUint16(0, nb.length, false);
+    packed.set(nb, 2); packed.set(rawBytes, 2 + nb.length);
+  } else {
+    packed = new Uint8Array(rawBytes);
+  }
+
+  let payload = packed, compressed = false;
+  if (compOpt) {
+    const comp = zlib.deflateRawSync(packed, { level: 9 });
+    if (comp.length < packed.length) { payload = new Uint8Array(comp); compressed = true; }
+  }
+
+  const frame = buildFrame(payload, { compressed, isFile, ecc: eccOpt, charset: cs.id });
+  const rawSyms = bytesToSymbols(frame, cs.bits);
+  const rs = eccOpt !== 'none' ? RS_MODES[cs.id][eccOpt] : null;
+  const wireSyms = rs ? rs.encodeInterleaved(rawSyms) : rawSyms;
+  if (wireSyms.length > 65025) {
+    console.error(`错误: 编码后 ${wireSyms.length} 字符超出单帧上限 (65,025 字符)，请换用 ../qr-single/ 或 ../qr/`);
+    process.exit(1);
+  }
+
+  const cols = pickCols(wireSyms.length, colsOpt);
+  const dataRows = Math.ceil(wireSyms.length / cols);
+  if (dataRows > 255) {
+    console.error(`错误: 行数 ${dataRows} 超过 255，请增大 --cols`);
+    process.exit(1);
+  }
+
+  const { png, pw, ph, calCopies, calRows } = renderMatrixPNG(wireSyms, cols, dataRows, eccOpt, scaleOpt, cs.id);
+  const autoName = CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}.${cols}x${dataRows}_ch.png` : `${baseName}_ch.png`;
+  const outPath = resolveOutPath(outOverride || CFG.output || '', autoName);
+  fs.writeFileSync(outPath, png);
+
+  let txtPath = '';
+  if (exportTxtOpt) {
+    const txtName = CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}_ch.txt` : `${baseName}_ch.txt`;
+    txtPath = path.join(path.dirname(outPath), txtName);
+    const str = Array.from(wireSyms, v => cs.alpha[v]).join('');
+    const lines = [];
+    for (let i = 0; i < str.length; i += cols) lines.push(str.slice(i, i + cols));
+    fs.writeFileSync(txtPath, lines.join('\n'), 'utf8');
+  }
+
+  const ratio = rawBytes.length > 0 ? ` (${((payload.length / rawBytes.length) * 100).toFixed(1)}%)` : '';
+  console.log('生成成功:');
+  console.log(`  输入来源: ${labelName} (${fmtBytes(rawBytes.length)})`);
+  console.log(`  载荷大小: ${fmtBytes(payload.length)} (${compressed ? 'deflate-raw 压缩' + ratio : '未压缩'})`);
+  console.log(`  编码参数: ${cs.label} · ${ECC_META[eccOpt].label}${rs ? ' · ' + rs.spec : ''}`);
+  console.log(`  矩阵规格: ${cols} 列 × ${dataRows} 行（共 ${wireSyms.length.toLocaleString()} 字 · 顶部 ${calCopies} 组校准${calRows > 1 ? ` / ${calRows} 行` : ''}）`);
+  console.log(`  图片尺寸: ${pw}×${ph}px (scale=${Math.max(1, Math.min(6, Math.floor(Number(scaleOpt) || 2)))})`);
+  console.log(`  输出 PNG: ${outPath} (${fmtBytes(png.length)})`);
+  if (txtPath) console.log(`  输出 TXT: ${txtPath}`);
+}
+
+main();
