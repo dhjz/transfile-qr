@@ -9,10 +9,19 @@
 ```text
 qr/
 ├── run.bat                      # 拖拽任意文件到图标上即可启动发码服务
-├── qr1.html                     # 手机端扫码接收页（单文件，可部署至外网 HTTPS）
+├── qr.html                      # 手机端扫码接收页（单文件，可部署至外网 HTTPS）
 ├── README.md
 ├── imgs/
 │   └── app1.png                 # 运行效果截图
+├── qr-single/                   # 单帧宽屏彩色矩阵（8/16/64色 + RS(255,223)，免 FPS/免接收端）
+│   ├── matrix-tool.html         # 离线单文件编码 + 截图解码
+│   ├── config.js / server.js / run.bat / README.md
+├── qr-base/                     # OCR 友好英数字文本编码（Base32 / Base58 / Base64 + RS）
+│   ├── base-tool.html           # 离线单文件编码 + 文本解码
+│   ├── config.js / server.js / run.bat / README.md
+├── qr-base-cn/                  # 256 汉字字典文本编码（1字=1B + 194形近归一 + RS + 可调HTML）
+│   ├── cn-tool.html             # 离线单文件编码 + 解码（含字典/异常字明细弹窗）
+│   ├── config.js / server.js / run.bat / README.md
 ├── sender/
 │   ├── server.js                # 零依赖 Node.js 服务（默认端口 6699，占用自动顺延）
 │   ├── sender_qr.html           # 单码 (/single) 与 2×2 QR 网格 (/qr) 发码页
@@ -29,6 +38,18 @@ qr/
     ├── color_test.go            # 单元与端到端测试
     └── build.bat                # -trimpath -ldflags="-s -w" 一键构建脚本
 ```
+
+## 子工具一览（单帧 / 文本 OCR 离线方案）
+
+除了主目录的**动态喷泉码**大文件传输外，`qr/` 下还提供三个零依赖、纯离线（单 HTML + `node server.js` / `run.bat` 双模式）的小工具：
+
+| 目录 | 方案 | 特点与能力 | 推荐场景 |
+| --- | --- | --- | --- |
+| [`qr-single/`](qr-single/README.md) | **单帧宽屏彩色矩阵** | `8/16/64` 色 + `deflate-raw` + `RS(255,223)`，单帧压缩载荷最高 **`105.2 KB`** | 一张截图还原中小型文件，最稳最快 |
+| [`qr-base/`](qr-base/README.md) | **英数字 OCR 编码** | `Crockford's Base32`（默认）/ `Base58` / `Base64` + 字符/字节级 RS，输出 `_bs.txt` | 英文/数字白名单 OCR 识别、纯文本拷贝 |
+| [`qr-base-cn/`](qr-base-cn/README.md) | **256 汉字字典编码** | 精选 `4~10` 画 0 形近冲突字（`1 字 = 1 字节`）+ `194` 条形近/繁体归一 + `RS(255,223/205)`，输出 `_cn.txt` 与独立可调展示页 `<原文件名>.html` | 无损 PNG 截图 + 传统 OCR（微信/QQ/Windows OCR/PaddleOCR） |
+
+> **OCR 实测经验**：`qr-base-cn` 在无损 PNG（`958×757`、`2,395` 字）下配合**传统 OCR**（硬像素框对齐不漏字）可一把无损还原 **`3.4 KB` 原文件**；请尽量避免转成有损 JPG，且不要让网页端大模型一次性抄写数千个无语义随机字（易漏字/合并叠字导致 RS 全局错位）。
 
 ## 快速开始
 

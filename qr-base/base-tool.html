@@ -1,0 +1,1278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCR 文本编码 · 离线编码/解码</title>
+<style>
+:root { --bg: #f3f5f9; --surface: #ffffff; --surface-sub: #f8fafc; --border: #e2e8f0; --border-strong: #cbd5e1; --text: #0f172a; --text-2: #475569; --text-3: #64748b; --accent: #0d9488; --accent-hover: #0f766e; --accent-soft: #f0fdfa; --green: #16a34a; --green-soft: #f0fdf4; --amber: #d97706; --amber-soft: #fffbeb; --danger: #dc2626; --danger-soft: #fef2f2; --shadow-sm: 0 1px 2px rgba(15,23,42,.05); --shadow-md: 0 6px 20px -4px rgba(15,23,42,.08); --mono: "OCR-B", "JetBrains Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace; }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100vh; overflow: hidden; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+.topbar { height: 48px; flex-shrink: 0; padding: 0 18px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: var(--shadow-sm); }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 14px; white-space: nowrap; }
+.brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+.tabs { display: inline-flex; background: var(--surface-sub); border: 1px solid var(--border); border-radius: 8px; padding: 3px; gap: 2px; }
+.tab { border: none; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 500; padding: 5px 14px; border-radius: 6px; cursor: pointer; transition: background .15s, color .15s; }
+.tab:hover { color: var(--text); }
+.tab.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); font-weight: 600; }
+.topbar-meta { font-size: 12px; color: var(--text-3); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
+.view { flex: 1; min-height: 0; display: none; flex-direction: column; overflow: hidden; }
+.view.active { display: flex; }
+.toolbar { flex-shrink: 0; padding: 8px 18px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; font-size: 12.5px; }
+.tb-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 9px; }
+.btn { height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; text-decoration: none; transition: background .12s, border-color .12s; }
+.btn:hover:not(:disabled) { background: var(--surface-sub); border-color: var(--text-3); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+select { height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 12px; font-family: inherit; outline: none; }
+select:focus { border-color: var(--accent); }
+.chk { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-sub); font-size: 12px; color: var(--text-2); cursor: pointer; user-select: none; white-space: nowrap; }
+.chk input { accent-color: var(--accent); margin: 0; }
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--surface-sub); border: 1px solid var(--border); color: var(--text-2); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pill.ok { background: var(--green-soft); border-color: #bbf7d0; color: var(--green); font-weight: 600; }
+.pill.warn { background: var(--amber-soft); border-color: #fde68a; color: var(--amber); font-weight: 600; }
+.pill.err { background: var(--danger-soft); border-color: #fecaca; color: var(--danger); font-weight: 600; }
+.workspace { flex: 1; min-height: 0; padding: 14px 18px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; overflow: hidden; }
+.workspace.dec-grid { grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr); }
+.pane { min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; overflow: hidden; position: relative; transition: border-color .15s, box-shadow .15s; }
+.pane.drag { border: 2px dashed var(--accent); background: var(--accent-soft); }
+.pane-head { flex-shrink: 0; padding: 9px 14px; border-bottom: 1px solid var(--border); background: var(--surface-sub); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pane-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 7px; }
+.pane-meta { font-size: 11.5px; color: var(--text-3); font-family: ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+textarea.code { flex: 1; width: 100%; height: 100%; border: none; outline: none; resize: none; padding: 14px; font-family: var(--mono); font-size: 13.5px; line-height: 1.65; color: var(--text); background: transparent; word-break: break-all; overflow: auto; }
+textarea.code.ocr-out { font-size: 14.5px; line-height: 1.7; letter-spacing: 0.04em; color: #000; }
+textarea.code::placeholder { color: #94a3b8; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 0; font-size: 13px; }
+.file-banner { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; background: var(--surface-sub); }
+.file-badge { width: 48px; height: 48px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; }
+.file-name { font-size: 15px; font-weight: 600; color: var(--text); word-break: break-all; max-width: 90%; }
+.file-info { font-size: 12.5px; color: var(--text-3); font-family: ui-monospace, monospace; }
+.pane-foot { flex-shrink: 0; padding: 7px 14px; border-top: 1px solid var(--border); background: var(--surface-sub); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-size: 12px; color: var(--text-3); }
+.pane-foot b { color: var(--text-2); font-family: ui-monospace, monospace; font-weight: 600; }
+.side-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.card.grow { flex: 1; min-height: 0; flex-shrink: 1; padding: 0; gap: 0; overflow: hidden; }
+.card-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.kv { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; gap: 10px; }
+.kv span { color: var(--text-3); white-space: nowrap; }
+.kv b { color: var(--text); font-family: ui-monospace, monospace; text-align: right; word-break: break-all; }
+.dec-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--text-3); font-size: 13px; line-height: 1.7; gap: 8px; }
+.hidden { display: none !important; }
+.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 200; padding: 7px 14px; border-radius: 999px; background: rgba(15,23,42,.86); color: #fff; font-size: 12px; pointer-events: none; opacity: 0; transition: opacity .22s; }
+.toast.show { opacity: 1; }
+.zen-overlay { position: fixed; inset: 0; z-index: 150; background: #fff; padding: 8px 10px; overflow: auto; display: flex; flex-direction: column; }
+.zen-overlay.zen-clean .zen-bar { opacity: 0; pointer-events: none; }
+.zen-text { margin: 0; white-space: pre-wrap; word-break: break-all; font-family: var(--mono); font-size: 22px; line-height: 1.25; letter-spacing: 0.02em; color: #000; font-weight: 500; user-select: text; }
+.zen-bar { position: fixed; right: 18px; bottom: 18px; z-index: 160; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: rgba(255,255,255,.94); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); backdrop-filter: blur(8px); transition: opacity .18s; }
+.zen-bar .btn { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 999px; }
+.zen-bar input[type="range"] { width: 110px; accent-color: var(--accent); cursor: pointer; }
+.zen-val { min-width: 38px; text-align: center; font-size: 12px; font-family: ui-monospace, monospace; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.font-ctrl { display: inline-flex; align-items: center; gap: 4px; }
+.font-ctrl .btn-xs { height: 24px; min-width: 24px; padding: 0 6px; font-size: 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.font-ctrl .btn-xs:hover:not(:disabled) { background: var(--surface-sub); border-color: var(--text-3); }
+.font-ctrl .btn-xs:disabled { opacity: .45; cursor: not-allowed; }
+.font-ctrl .fval { min-width: 34px; text-align: center; font-size: 11.5px; font-family: ui-monospace, monospace; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.pane-head-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+kbd { padding: 1px 5px; font-size: 11px; font-family: ui-monospace, monospace; background: var(--surface-sub); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text-2); }
+@media (max-width: 900px) {
+  .workspace, .workspace.dec-grid { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; overflow: auto; }
+  .topbar-meta { display: none; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></svg>
+    </span>
+    <span>OCR 文本编码</span>
+  </div>
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab active" id="tabEnc">编码生成</button>
+    <button type="button" class="tab" id="tabDec">文本解码</button>
+  </div>
+  <div class="topbar-meta">纯离线单 HTML · deflate-raw + RS 纠错 · 无服务端</div>
+</header>
+
+<!-- 编码视图 -->
+<section class="view active" id="viewEnc">
+  <div class="toolbar">
+    <div class="tb-group">
+      <button type="button" class="btn btn-primary" id="encPick">选择文件</button>
+      <input type="file" id="encFile" class="hidden">
+      <button type="button" class="btn" id="encClear">清空</button>
+      <span id="encStatus" class="pill">输入文本或拖入文件</span>
+      <span id="encCompPill" class="pill hidden"></span>
+      <span id="encEffPill" class="pill hidden"></span>
+    </div>
+    <div class="tb-group">
+      <select id="encMode" title="编码字符集">
+        <option value="base32" selected>Crockford's Base32 (OCR 最稳)</option>
+        <option value="base58">Base58 (无 0OIl+/ · 97%)</option>
+        <option value="base64">Base64 (标准 · 100%)</option>
+      </select>
+      <select id="encEcc" title="纠错级别">
+        <option value="none">纠错: 仅检错 (CRC32)</option>
+        <option value="light" selected>纠错: 轻度纠错 (~15% 冗余)</option>
+        <option value="medium">纠错: 中度纠错 (~24% 冗余)</option>
+      </select>
+      <select id="encWrap" title="每行字符数（方便 OCR 分行识别）">
+        <option value="0" selected>单行</option>
+        <option value="64">64 字/行</option>
+        <option value="80">80 字/行</option>
+        <option value="100">100 字/行</option>
+        <option value="120">120 字/行</option>
+      </select>
+      <select id="encGroup" title="分组空格间隔（解码自动忽略）">
+        <option value="0" selected>不分组</option>
+        <option value="4">4 字一组</option>
+        <option value="8">8 字一组</option>
+      </select>
+      <label class="chk" title="仅当 deflate-raw 压缩后更小时才启用"><input type="checkbox" id="encComp" checked>压缩</label>
+      <button type="button" class="btn" id="encZen" disabled title="白底大字全屏展示，方便 OCR 截图 (快捷键 F)">全屏展示</button>
+      <button type="button" class="btn" id="encCopy" disabled>复制</button>
+      <button type="button" class="btn btn-primary" id="encSave" disabled>下载 _bs.txt</button>
+    </div>
+  </div>
+
+  <div class="workspace" id="encWorkspace">
+    <div class="pane" id="encInPane">
+      <div class="pane-head">
+        <div class="pane-title">原始输入（文本 / 文件）</div>
+        <div class="pane-meta" id="encInMeta">支持直接输入、Ctrl+V 粘贴文本或文件、拖拽文件</div>
+      </div>
+      <div class="pane-body">
+        <textarea id="encInput" class="code" spellcheck="false" placeholder="在这里直接输入或粘贴要编码的文本...&#10;&#10;也可以直接把文本文件拖入此区域、点击「选择文件」，或 Ctrl+V 粘贴文件。"></textarea>
+        <div id="encFileBanner" class="file-banner hidden">
+          <div class="file-badge">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          </div>
+          <div class="file-name" id="encFileName">-</div>
+          <div class="file-info" id="encFileInfo">-</div>
+          <div class="tb-group" style="margin-top:4px">
+            <button type="button" class="btn" id="encFileSwitch">更换文件</button>
+            <button type="button" class="btn" id="encFileRemove">移除并切回文本输入</button>
+          </div>
+        </div>
+      </div>
+      <div class="pane-foot">
+        <span id="encInFoot">模式：<b>文本</b> · 0 B</span>
+        <span>输出文件名：<b id="encOutName">text_bs.txt</b></span>
+      </div>
+    </div>
+
+    <div class="pane">
+      <div class="pane-head">
+        <div class="pane-title">编码结果（OCR 文本）</div>
+        <div class="pane-head-right">
+          <div class="pane-meta" id="encOutMeta">Crockford's Base32 · 轻度纠错</div>
+          <div class="font-ctrl" title="调整编码结果字号">
+            <button type="button" class="btn-xs" id="outFontDec" title="缩小字号">A-</button>
+            <span class="fval" id="outFontVal">15px</span>
+            <button type="button" class="btn-xs" id="outFontInc" title="放大字号">A+</button>
+            <button type="button" class="btn-xs" id="encZenInline" disabled title="一键全屏展示 (快捷键 F)">全屏</button>
+          </div>
+        </div>
+      </div>
+      <div class="pane-body">
+        <textarea id="encOutput" class="code ocr-out" readonly spellcheck="false" placeholder="编码结果将实时显示在这里..."></textarea>
+      </div>
+      <div class="pane-foot">
+        <span id="encOutFootLeft">纠错：<b>RS(31,27) 每 31 字修 2 错字</b></span>
+        <span id="encOutFootRight">0 字符</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 解码视图 -->
+<section class="view" id="viewDec">
+  <div class="toolbar">
+    <div class="tb-group">
+      <button type="button" class="btn btn-primary" id="decPick">上传 _bs.txt</button>
+      <input type="file" id="decFile" class="hidden">
+      <button type="button" class="btn" id="decPasteBtn">粘贴并解码</button>
+      <select id="decForceEnc" title="编码识别方式">
+        <option value="auto" selected>编码: 自动识别</option>
+        <option value="base32">强制 Crockford's Base32</option>
+        <option value="base58">强制 Base58</option>
+        <option value="base64">强制 Base64</option>
+      </select>
+      <button type="button" class="btn" id="decClear">清空</button>
+    </div>
+    <div class="tb-group">
+      <span id="decStatus" class="pill">等待编码文本（支持粘贴 / 拖拽 / 上传）</span>
+      <button type="button" class="btn" id="decCopyBtn" disabled>复制文本</button>
+      <a id="decDl" class="btn btn-primary hidden">下载还原文件</a>
+    </div>
+  </div>
+
+  <div class="workspace dec-grid" id="decWorkspace">
+    <div class="pane" id="decInPane">
+      <div class="pane-head">
+        <div class="pane-title">待解码文本（OCR 识别结果）</div>
+        <div class="pane-meta">自动忽略换行、空格与连字符；Base32 自动归一化 i/l→1、o→0</div>
+      </div>
+      <div class="pane-body">
+        <textarea id="decInput" class="code ocr-out" spellcheck="false" placeholder="粘贴 OCR 识别出的编码文本，或直接拖入 _bs.txt 文件...&#10;&#10;系统将自动识别编码方式（Base32 / Base58 / Base64）与纠错级别，执行 Reed-Solomon 纠错并校验 CRC32。"></textarea>
+      </div>
+      <div class="pane-foot">
+        <span id="decInFoot">已输入 <b>0</b> 字符（去空白后 <b>0</b>）</span>
+        <span>快捷键：<kbd>Ctrl+V</kbd> 直接粘贴</span>
+      </div>
+    </div>
+
+    <div class="side-col">
+      <div class="card">
+        <div class="card-title">解码结果</div>
+        <div class="kv"><span>状态</span><b id="rState">-</b></div>
+        <div class="kv"><span>数据类型</span><b id="rType">-</b></div>
+        <div class="kv"><span>文件名</span><b id="rName">-</b></div>
+        <div class="kv"><span>原始大小</span><b id="rSize">-</b></div>
+        <div class="kv"><span>识别编码</span><b id="rEnc">-</b></div>
+        <div class="kv"><span>纠错级别</span><b id="rEcc">-</b></div>
+        <div class="kv"><span>压缩状态</span><b id="rComp">-</b></div>
+        <div class="kv"><span>纠错修复</span><b id="rFix">-</b></div>
+      </div>
+
+      <div class="card grow">
+        <div class="pane-head">
+          <div class="pane-title">内容预览</div>
+          <div class="pane-meta" id="decPreviewMeta">-</div>
+        </div>
+        <div class="pane-body">
+          <div id="decPreviewEmpty" class="dec-empty">解码成功后在此预览文本内容<br>若为文件或二进制内容，点击右上角「下载还原文件」</div>
+          <textarea id="decOutput" class="code hidden" readonly spellcheck="false"></textarea>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="zenOverlay" class="zen-overlay hidden">
+  <pre id="zenText" class="zen-text"></pre>
+  <div id="zenBar" class="zen-bar">
+    <button type="button" class="btn" id="zenFontDec" title="缩小字号 (-)">−</button>
+    <input type="range" id="zenFontRange" min="8" max="72" step="1" value="22" title="拖动调整全屏字号">
+    <button type="button" class="btn" id="zenFontInc" title="放大字号 (+)">+</button>
+    <span class="zen-val" id="zenFontVal">22px</span>
+    <button type="button" class="btn" id="zenFitBtn" title="自动计算铺满当前屏幕的最大字号">自适应</button>
+    <button type="button" class="btn" id="zenHideBtn" title="隐藏工具栏便于纯净截图 (快捷键 H)">隐藏栏</button>
+    <button type="button" class="btn btn-primary" id="zenExitBtn" title="退出全屏 (快捷键 ESC)">退出</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+// === 协议常量（与 server.js 保持 100% 一致，纯前端自包含零依赖） ===
+const MAGIC_0 = 0x51, MAGIC_1 = 0x42, HDR_SIZE = 11;
+const FLAG_COMP = 0x01;
+const FLAG_FILE = 0x02;
+const ECC_FLAGS = { none: 0x00, light: 0x04, medium: 0x08 };
+const ECC_MASK = 0x0c;
+const ENC_FLAGS = { base64: 0x00, base58: 0x10, base32: 0x20 };
+const ENC_MASK = 0x30;
+
+const ENC_META = {
+  base64: { id: 'base64', label: 'Base64', flag: ENC_FLAGS.base64, bits: 6 },
+  base58: { id: 'base58', label: 'Base58', flag: ENC_FLAGS.base58, bits: 0 },
+  base32: { id: 'base32', label: "Crockford's Base32", flag: ENC_FLAGS.base32, bits: 5 },
+};
+const ECC_META = {
+  none:   { id: 'none',   label: '仅检错',   flag: ECC_FLAGS.none },
+  light:  { id: 'light',  label: '轻度纠错', flag: ECC_FLAGS.light },
+  medium: { id: 'medium', label: '中度纠错', flag: ECC_FLAGS.medium },
+};
+
+const B64_ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const B58_ALPHA = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const B32_ALPHA = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+const B64_REV = new Int8Array(128).fill(-1);
+for (let i = 0; i < B64_ALPHA.length; i++) B64_REV[B64_ALPHA.charCodeAt(i)] = i;
+
+const B58_REV = new Int8Array(128).fill(-1);
+for (let i = 0; i < B58_ALPHA.length; i++) B58_REV[B58_ALPHA.charCodeAt(i)] = i;
+
+const B32_REV = new Int8Array(128).fill(-1);
+for (let i = 0; i < B32_ALPHA.length; i++) {
+  B32_REV[B32_ALPHA.charCodeAt(i)] = i;
+  B32_REV[B32_ALPHA[i].toLowerCase().charCodeAt(0)] = i;
+}
+B32_REV['i'.charCodeAt(0)] = 1; B32_REV['I'.charCodeAt(0)] = 1;
+B32_REV['l'.charCodeAt(0)] = 1; B32_REV['L'.charCodeAt(0)] = 1;
+B32_REV['o'.charCodeAt(0)] = 0; B32_REV['O'.charCodeAt(0)] = 0;
+
+const B58_CHUNK_BYTES = 8;
+const B58_CHUNK_CHARS = [0, 2, 3, 5, 6, 7, 9, 10, 11];
+const B58_CHARS_TO_BYTES = { 2: 1, 3: 2, 5: 3, 6: 4, 7: 5, 9: 6, 10: 7, 11: 8 };
+
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+// === 通用 GF(2^m) + Reed-Solomon 交织编解码 ===
+function createRS(bits, primPoly, nsym) {
+  const fieldSize = 1 << bits;
+  const fieldMax = fieldSize - 1;
+  const maxData = fieldMax - nsym;
+  const EXP = new Uint8Array(fieldMax * 2);
+  const LOG = new Uint8Array(fieldSize);
+  let x = 1;
+  for (let i = 0; i < fieldMax; i++) {
+    EXP[i] = x; LOG[x] = i;
+    x <<= 1; if (x & fieldSize) x ^= primPoly;
+  }
+  for (let i = fieldMax; i < fieldMax * 2; i++) EXP[i] = EXP[i - fieldMax];
+
+  const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+  const gfDiv = (a, b) => a === 0 ? 0 : EXP[LOG[a] + fieldMax - LOG[b]];
+
+  function polyMul(p, q) {
+    const r = new Uint8Array(p.length + q.length - 1);
+    for (let j = 0; j < q.length; j++) if (q[j]) {
+      for (let i = 0; i < p.length; i++) if (p[i]) r[i + j] ^= gfMul(p[i], q[j]);
+    }
+    return r;
+  }
+  function polyScale(p, s) {
+    const r = new Uint8Array(p.length);
+    for (let i = 0; i < p.length; i++) r[i] = gfMul(p[i], s);
+    return r;
+  }
+  function polyAdd(p, q) {
+    const len = Math.max(p.length, q.length);
+    const r = new Uint8Array(len);
+    for (let i = 0; i < p.length; i++) r[len - p.length + i] = p[i];
+    for (let i = 0; i < q.length; i++) r[len - q.length + i] ^= q[i];
+    return r;
+  }
+  function polyEval(p, val) {
+    let y = p[0];
+    for (let i = 1; i < p.length; i++) y = gfMul(y, val) ^ p[i];
+    return y;
+  }
+
+  let GEN = new Uint8Array([1]);
+  for (let i = 0; i < nsym; i++) GEN = polyMul(GEN, new Uint8Array([1, EXP[i]]));
+
+  function encodeBlock(data) {
+    const out = new Uint8Array(data.length + nsym);
+    out.set(data, 0);
+    for (let i = 0; i < data.length; i++) {
+      const coef = out[i];
+      if (coef) for (let j = 1; j < GEN.length; j++) out[i + j] ^= gfMul(GEN[j], coef);
+    }
+    out.set(data, 0);
+    return out;
+  }
+
+  function decodeBlock(cw) {
+    const n = cw.length;
+    if (n <= nsym || n > fieldMax) return { ok: false };
+    const synd = new Uint8Array(nsym);
+    let hasErr = false;
+    for (let i = 0; i < nsym; i++) {
+      const s = polyEval(cw, EXP[i]);
+      synd[i] = s;
+      if (s) hasErr = true;
+    }
+    if (!hasErr) return { ok: true, data: cw.subarray(0, n - nsym), fixed: 0 };
+
+    let errLoc = new Uint8Array([1]), oldLoc = new Uint8Array([1]);
+    for (let i = 0; i < nsym; i++) {
+      let delta = synd[i];
+      for (let j = 1; j < errLoc.length; j++) {
+        delta ^= gfMul(errLoc[errLoc.length - 1 - j], synd[i - j]);
+      }
+      const oldShifted = new Uint8Array(oldLoc.length + 1);
+      oldShifted.set(oldLoc, 0);
+      oldLoc = oldShifted;
+      if (delta) {
+        if (oldLoc.length > errLoc.length) {
+          const newLoc = polyScale(oldLoc, delta);
+          oldLoc = polyScale(errLoc, gfDiv(1, delta));
+          errLoc = newLoc;
+        }
+        errLoc = polyAdd(errLoc, polyScale(oldLoc, delta));
+      }
+    }
+    let lead = 0;
+    while (lead < errLoc.length && errLoc[lead] === 0) lead++;
+    if (lead) errLoc = errLoc.subarray(lead);
+    const errs = errLoc.length - 1;
+    if (errs <= 0 || errs * 2 > nsym) return { ok: false };
+
+    const errPos = [];
+    for (let i = 0; i < n; i++) {
+      if (polyEval(errLoc, EXP[fieldMax - i]) === 0) errPos.push(n - 1 - i);
+    }
+    if (errPos.length !== errs) return { ok: false };
+
+    const sRev = new Uint8Array(nsym);
+    for (let i = 0; i < nsym; i++) sRev[i] = synd[nsym - 1 - i];
+    const prod = polyMul(sRev, errLoc);
+    const errEval = prod.subarray(Math.max(0, prod.length - nsym));
+    const out = new Uint8Array(cw);
+    for (let k = 0; k < errs; k++) {
+      const pos = errPos[k];
+      const pMod = (n - 1 - pos) % fieldMax;
+      const xi = EXP[pMod];
+      const xiInv = EXP[(fieldMax - pMod) % fieldMax];
+      let denom = 0;
+      for (let j = errLoc.length - 2; j >= 0; j -= 2) {
+        const pow = (errLoc.length - 1 - j) - 1;
+        denom ^= gfMul(errLoc[j], EXP[(LOG[xiInv] * pow) % fieldMax]);
+      }
+      if (denom === 0) return { ok: false };
+      const num = polyEval(errEval, xiInv);
+      out[pos] ^= gfMul(xi, gfDiv(num, denom));
+    }
+    for (let i = 0; i < nsym; i++) {
+      if (polyEval(out, EXP[i]) !== 0) return { ok: false };
+    }
+    return { ok: true, data: out.subarray(0, n - nsym), fixed: errs };
+  }
+
+  function encodeInterleaved(syms) {
+    if (syms.length === 0) return new Uint8Array(0);
+    const blocks = [];
+    let total = 0;
+    for (let off = 0; off < syms.length; off += maxData) {
+      const b = encodeBlock(syms.subarray(off, Math.min(syms.length, off + maxData)));
+      blocks.push(b); total += b.length;
+    }
+    const out = new Uint8Array(total);
+    const maxLen = blocks[0].length;
+    let k = 0;
+    for (let j = 0; j < maxLen; j++) {
+      for (let i = 0; i < blocks.length; i++) {
+        if (j < blocks[i].length) out[k++] = blocks[i][j];
+      }
+    }
+    return out;
+  }
+
+  function decodeInterleaved(wire) {
+    if (wire.length <= nsym) return { ok: false, badBlocks: 1, totalBlocks: 1 };
+    const nBlocks = Math.ceil(wire.length / fieldMax);
+    const origLen = wire.length - nBlocks * nsym;
+    if (origLen <= 0) return { ok: false, badBlocks: nBlocks, totalBlocks: nBlocks };
+    const dLens = [];
+    for (let off = 0; off < origLen; off += maxData) dLens.push(Math.min(maxData, origLen - off));
+    if (dLens.length !== nBlocks) return { ok: false, badBlocks: nBlocks, totalBlocks: nBlocks };
+    const wLens = dLens.map(d => d + nsym);
+    const blocks = wLens.map(w => new Uint8Array(w));
+    const maxLen = wLens[0];
+    let k = 0;
+    for (let j = 0; j < maxLen; j++) {
+      for (let i = 0; i < blocks.length; i++) {
+        if (j < wLens[i]) blocks[i][j] = wire[k++];
+      }
+    }
+    const out = new Uint8Array(origLen);
+    let off = 0, totalFixed = 0, badBlocks = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const r = decodeBlock(blocks[i]);
+      if (!r.ok) { badBlocks++; continue; }
+      out.set(r.data, off);
+      off += dLens[i];
+      totalFixed += r.fixed;
+    }
+    if (badBlocks > 0) return { ok: false, badBlocks, totalBlocks: nBlocks };
+    return { ok: true, data: out, fixed: totalFixed, totalBlocks: nBlocks };
+  }
+
+  return {
+    bits, fieldMax, maxData, nsym,
+    unit: bits === 8 ? '字节' : '字符',
+    spec: `RS(${fieldMax},${maxData})`,
+    maxFix: nsym >> 1,
+    encodeInterleaved,
+    decodeInterleaved,
+  };
+}
+
+const RS_CONFIGS = {
+  base32: {
+    light:  createRS(5, 0x25, 4),
+    medium: createRS(5, 0x25, 6),
+  },
+  base64: {
+    light:  createRS(6, 0x43, 8),
+    medium: createRS(6, 0x43, 12),
+  },
+  base58: {
+    light:  createRS(8, 0x11d, 32),
+    medium: createRS(8, 0x11d, 50),
+  },
+};
+
+function bytesToSymbols(bytes, bits) {
+  const symLen = Math.ceil((bytes.length * 8) / bits);
+  const syms = new Uint8Array(symLen);
+  let acc = 0, accBits = 0, si = 0;
+  const mask = (1 << bits) - 1;
+  for (let i = 0; i < bytes.length; i++) {
+    acc = (acc << 8) | bytes[i];
+    accBits += 8;
+    while (accBits >= bits) {
+      accBits -= bits;
+      syms[si++] = (acc >> accBits) & mask;
+    }
+  }
+  if (accBits > 0) syms[si++] = (acc << (bits - accBits)) & mask;
+  return syms;
+}
+
+function symbolsToBytes(syms, bits) {
+  const byteLen = Math.floor((syms.length * bits) / 8);
+  const out = new Uint8Array(byteLen);
+  let acc = 0, accBits = 0, bi = 0;
+  for (let i = 0; i < syms.length; i++) {
+    acc = (acc << bits) | syms[i];
+    accBits += bits;
+    if (accBits >= 8) {
+      accBits -= 8;
+      if (bi < byteLen) out[bi++] = (acc >> accBits) & 0xff;
+    }
+  }
+  return out;
+}
+
+function symsToStr(syms, alpha) {
+  const arr = new Array(syms.length);
+  for (let i = 0; i < syms.length; i++) arr[i] = alpha[syms[i]];
+  return arr.join('');
+}
+
+function strToSyms(str, revTable) {
+  const syms = new Uint8Array(str.length);
+  let unknown = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    const v = code < 128 ? revTable[code] : -1;
+    if (v >= 0) syms[i] = v;
+    else { syms[i] = 0; unknown++; }
+  }
+  return { syms, unknown };
+}
+
+function encodeBase58Chunked(bytes) {
+  const parts = [];
+  for (let off = 0; off < bytes.length; off += B58_CHUNK_BYTES) {
+    const len = Math.min(B58_CHUNK_BYTES, bytes.length - off);
+    let val = 0n;
+    for (let i = 0; i < len; i++) val = (val << 8n) | BigInt(bytes[off + i]);
+    const cLen = B58_CHUNK_CHARS[len];
+    const chars = new Array(cLen);
+    for (let i = cLen - 1; i >= 0; i--) {
+      chars[i] = B58_ALPHA[Number(val % 58n)];
+      val /= 58n;
+    }
+    parts.push(chars.join(''));
+  }
+  return parts.join('');
+}
+
+function decodeBase58Chunked(str) {
+  const full = Math.floor(str.length / 11);
+  const rem = str.length % 11;
+  if (rem !== 0 && !B58_CHARS_TO_BYTES[rem]) {
+    return { ok: false, reason: `Base58 长度异常 (${str.length})` };
+  }
+  const remBytes = rem ? B58_CHARS_TO_BYTES[rem] : 0;
+  const out = new Uint8Array(full * 8 + remBytes);
+  let unknown = 0, outOff = 0;
+  for (let sOff = 0; sOff < str.length; ) {
+    const cLen = sOff + 11 <= str.length ? 11 : rem;
+    const bLen = sOff + 11 <= str.length ? 8 : remBytes;
+    let val = 0n;
+    for (let i = 0; i < cLen; i++) {
+      const code = str.charCodeAt(sOff + i);
+      const v = code < 128 ? B58_REV[code] : -1;
+      if (v >= 0) val = val * 58n + BigInt(v);
+      else { val = val * 58n; unknown++; }
+    }
+    for (let i = bLen - 1; i >= 0; i--) {
+      out[outOff + i] = Number(val & 0xffn);
+      val >>= 8n;
+    }
+    sOff += cLen;
+    outOff += bLen;
+  }
+  return { ok: true, bytes: out, unknown };
+}
+
+async function deflateRawIfSmaller(raw) {
+  if (typeof CompressionStream === 'undefined') return { data: raw, compressed: false };
+  try {
+    const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const comp = new Uint8Array(await new Response(stream).arrayBuffer());
+    return comp.length < raw.length ? { data: comp, compressed: true } : { data: raw, compressed: false };
+  } catch {
+    return { data: raw, compressed: false };
+  }
+}
+
+async function inflateRawBytes(data) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('浏览器不支持 DecompressionStream，请使用新版 Chrome/Edge');
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function buildFrame(payload, { compressed, isFile, enc, ecc }) {
+  const hdr = new Uint8Array(HDR_SIZE);
+  const hv = new DataView(hdr.buffer);
+  hdr[0] = MAGIC_0; hdr[1] = MAGIC_1;
+  hdr[2] = (compressed ? FLAG_COMP : 0) | (isFile ? FLAG_FILE : 0) | ECC_FLAGS[ecc] | ENC_FLAGS[enc];
+  hv.setUint32(3, payload.length, false);
+  hv.setUint32(7, 0, false);
+  const crcBuf = new Uint8Array(HDR_SIZE + payload.length);
+  crcBuf.set(hdr, 0); crcBuf.set(payload, HDR_SIZE);
+  hv.setUint32(7, crc32(crcBuf), false);
+  const frame = new Uint8Array(HDR_SIZE + payload.length);
+  frame.set(hdr, 0); frame.set(payload, HDR_SIZE);
+  return frame;
+}
+
+function formatText(rawStr, groupSize, separator, lineWidth) {
+  let s = rawStr;
+  if (groupSize > 0 && separator) {
+    const groups = [];
+    for (let i = 0; i < s.length; i += groupSize) groups.push(s.slice(i, i + groupSize));
+    if (lineWidth > 0) {
+      const lines = [];
+      let cur = '';
+      for (const g of groups) {
+        if (!cur) cur = g;
+        else if (cur.length + separator.length + g.length <= lineWidth) cur += separator + g;
+        else { lines.push(cur); cur = g; }
+      }
+      if (cur) lines.push(cur);
+      return lines.join('\n');
+    }
+    return groups.join(separator);
+  }
+  if (lineWidth > 0) {
+    const lines = [];
+    for (let i = 0; i < s.length; i += lineWidth) lines.push(s.slice(i, i + lineWidth));
+    return lines.join('\n');
+  }
+  return s;
+}
+
+function cleanInput(str, enc) {
+  let s = str.replace(/\s+/g, '');
+  if (enc === 'base32') s = s.replace(/-/g, '');
+  if (enc === 'base64') s = s.replace(/=+$/, '');
+  return s;
+}
+
+async function tryDecodeWith(inputStr, enc, ecc) {
+  const cleaned = cleanInput(inputStr, enc);
+  if (!cleaned) return { ok: false, reason: '输入内容为空' };
+  const rs = ecc !== 'none' ? RS_CONFIGS[enc][ecc] : null;
+  let frameBytes, unknown = 0, rsFixed = 0, totalBlocks = 0;
+
+  if (enc === 'base32' || enc === 'base64') {
+    const bits = enc === 'base32' ? 5 : 6;
+    const rev = enc === 'base32' ? B32_REV : B64_REV;
+    const parsed = strToSyms(cleaned, rev);
+    unknown = parsed.unknown;
+    if (unknown > 0 && !rs) return { ok: false, unknown, reason: `包含 ${unknown} 个非法字符` };
+    let dataSyms = parsed.syms;
+    if (rs) {
+      const r = rs.decodeInterleaved(parsed.syms);
+      if (!r.ok) return { ok: false, rsFail: true, badBlocks: r.badBlocks, totalBlocks: r.totalBlocks, unknown, reason: `RS 纠错失败（${r.badBlocks}/${r.totalBlocks} 块超限）` };
+      dataSyms = r.data; rsFixed = r.fixed; totalBlocks = r.totalBlocks;
+    }
+    frameBytes = symbolsToBytes(dataSyms, bits);
+  } else {
+    const parsed = decodeBase58Chunked(cleaned);
+    if (!parsed.ok) return { ok: false, reason: parsed.reason };
+    unknown = parsed.unknown;
+    if (unknown > 0 && !rs) return { ok: false, unknown, reason: `包含 ${unknown} 个非法字符` };
+    frameBytes = parsed.bytes;
+    if (rs) {
+      const r = rs.decodeInterleaved(frameBytes);
+      if (!r.ok) return { ok: false, rsFail: true, badBlocks: r.badBlocks, totalBlocks: r.totalBlocks, unknown, reason: `RS 纠错失败（${r.badBlocks}/${r.totalBlocks} 块超限）` };
+      frameBytes = r.data; rsFixed = r.fixed; totalBlocks = r.totalBlocks;
+    }
+  }
+
+  if (frameBytes.length < HDR_SIZE) return { ok: false, reason: '数据长度不足以包含帧头' };
+  if (frameBytes[0] !== MAGIC_0 || frameBytes[1] !== MAGIC_1) return { ok: false, reason: '魔数不匹配' };
+
+  const flags = frameBytes[2];
+  if ((flags & ENC_MASK) !== ENC_FLAGS[enc] || (flags & ECC_MASK) !== ECC_FLAGS[ecc]) {
+    return { ok: false, magicHit: true, reason: '帧头参数不匹配' };
+  }
+
+  const hv = new DataView(frameBytes.buffer, frameBytes.byteOffset, HDR_SIZE);
+  const origPayloadLen = hv.getUint32(3, false);
+  const expectedCrc = hv.getUint32(7, false);
+  if (origPayloadLen !== frameBytes.length - HDR_SIZE) {
+    return { ok: false, magicHit: true, reason: `载荷长度不匹配 (期望 ${origPayloadLen}, 实际 ${frameBytes.length - HDR_SIZE})` };
+  }
+
+  const payload = frameBytes.subarray(HDR_SIZE, HDR_SIZE + origPayloadLen);
+  const crcBuf = new Uint8Array(HDR_SIZE + origPayloadLen);
+  crcBuf.set(frameBytes.subarray(0, HDR_SIZE), 0);
+  crcBuf[7] = crcBuf[8] = crcBuf[9] = crcBuf[10] = 0;
+  crcBuf.set(payload, HDR_SIZE);
+  if (crc32(crcBuf) !== expectedCrc) {
+    return { ok: false, magicHit: true, crcFail: true, reason: `CRC32 校验失败（${ecc === 'none' ? '仅检错模式无法修复' : '纠错后仍不完整'}）` };
+  }
+
+  const compressed = !!(flags & FLAG_COMP);
+  const isFile = !!(flags & FLAG_FILE);
+  const unpacked = compressed ? await inflateRawBytes(payload) : payload;
+  let fileName = '', dataBytes = unpacked;
+  if (isFile) {
+    if (unpacked.length < 2) return { ok: false, reason: '文件帧格式损坏' };
+    const nameLen = new DataView(unpacked.buffer, unpacked.byteOffset, 2).getUint16(0, false);
+    if (2 + nameLen > unpacked.length) return { ok: false, reason: '文件名长度异常' };
+    fileName = new TextDecoder().decode(unpacked.subarray(2, 2 + nameLen));
+    dataBytes = unpacked.subarray(2 + nameLen);
+  }
+
+  return {
+    ok: true, enc, ecc, compressed, isFile, fileName, dataBytes,
+    payloadLen: origPayloadLen, rsFixed,
+    rsUnit: rs ? rs.unit : '', rsSpec: rs ? rs.spec : '',
+    totalBlocks, unknown,
+  };
+}
+
+function rankEncodings(str) {
+  const s = str.replace(/[\s-]+/g, '');
+  let hasLower = false, hasPlusSlash = false, hasB32Bad = false, hasB58Bad = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch >= 'a' && ch <= 'z') hasLower = true;
+    if (ch === '+' || ch === '/' || ch === '=') hasPlusSlash = true;
+    const code = ch.charCodeAt(0);
+    if (code >= 128 || B32_REV[code] < 0) hasB32Bad = true;
+    if (code >= 128 || B58_REV[code] < 0) hasB58Bad = true;
+  }
+  if (hasPlusSlash) return ['base64', 'base58', 'base32'];
+  if (!hasB32Bad && !hasLower) return ['base32', 'base58', 'base64'];
+  if (!hasB58Bad) return ['base58', 'base64', 'base32'];
+  return ['base32', 'base64', 'base58'];
+}
+
+async function autoDecode(str, forceEnc = 'auto') {
+  const encs = forceEnc && forceEnc !== 'auto' ? [forceEnc] : rankEncodings(str);
+  const eccs = ['light', 'medium', 'none'];
+  let bestFail = null;
+  for (const enc of encs) {
+    for (const ecc of eccs) {
+      const res = await tryDecodeWith(str, enc, ecc);
+      if (res.ok) return res;
+      if (res.magicHit || res.crcFail) {
+        if (!bestFail || res.crcFail) bestFail = res;
+      } else if (!bestFail) {
+        bestFail = res;
+      }
+    }
+  }
+  return bestFail || { ok: false, reason: '未识别到有效编码数据' };
+}
+
+function fmtBytes(n) {
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function isProbablyUtf8Text(bytes) {
+  if (bytes.length > 300 * 1024) return false;
+  const checkLen = Math.min(bytes.length, 4096);
+  for (let i = 0; i < checkLen; i++) {
+    if (bytes[i] === 0) return false;
+  }
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function copyTextSafe(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  return ok;
+}
+
+// === UI 引用与状态 ===
+const tabEnc = document.getElementById('tabEnc'), tabDec = document.getElementById('tabDec');
+const viewEnc = document.getElementById('viewEnc'), viewDec = document.getElementById('viewDec');
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function showToast(msg, ms = 2200) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+}
+
+function switchTab(which) {
+  const isEnc = which === 'enc';
+  tabEnc.classList.toggle('active', isEnc); tabDec.classList.toggle('active', !isEnc);
+  viewEnc.classList.toggle('active', isEnc); viewDec.classList.toggle('active', !isEnc);
+}
+tabEnc.onclick = () => switchTab('enc');
+tabDec.onclick = () => switchTab('dec');
+
+// === 编码 UI ===
+const encInput = document.getElementById('encInput'), encOutput = document.getElementById('encOutput');
+const encFile = document.getElementById('encFile'), encFileBanner = document.getElementById('encFileBanner');
+const encMode = document.getElementById('encMode'), encEcc = document.getElementById('encEcc');
+const encWrap = document.getElementById('encWrap'), encGroup = document.getElementById('encGroup');
+const encComp = document.getElementById('encComp');
+const encStatus = document.getElementById('encStatus'), encCompPill = document.getElementById('encCompPill'), encEffPill = document.getElementById('encEffPill');
+const encSave = document.getElementById('encSave'), encCopy = document.getElementById('encCopy'), encZen = document.getElementById('encZen');
+const encZenInline = document.getElementById('encZenInline');
+const outFontDec = document.getElementById('outFontDec'), outFontInc = document.getElementById('outFontInc'), outFontVal = document.getElementById('outFontVal');
+const encOutMeta = document.getElementById('encOutMeta'), encOutFootLeft = document.getElementById('encOutFootLeft'), encOutFootRight = document.getElementById('encOutFootRight');
+const encInFoot = document.getElementById('encInFoot'), encOutName = document.getElementById('encOutName');
+const zenOverlay = document.getElementById('zenOverlay'), zenText = document.getElementById('zenText'), zenBar = document.getElementById('zenBar');
+const zenFontDec = document.getElementById('zenFontDec'), zenFontInc = document.getElementById('zenFontInc'), zenFontRange = document.getElementById('zenFontRange'), zenFontVal = document.getElementById('zenFontVal');
+const zenFitBtn = document.getElementById('zenFitBtn'), zenHideBtn = document.getElementById('zenHideBtn'), zenExitBtn = document.getElementById('zenExitBtn');
+
+let encFileState = null; // { name, bytes }
+let encResultText = '';
+let encOutFileName = 'text_bs.txt';
+let encRunSeq = 0;
+let encTimer = null;
+
+function setEncFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    encFileState = { name: file.name, bytes: new Uint8Array(reader.result) };
+    encInput.classList.add('hidden');
+    encFileBanner.classList.remove('hidden');
+    document.getElementById('encFileName').textContent = file.name;
+    document.getElementById('encFileInfo').textContent = `${fmtBytes(encFileState.bytes.length)} (${encFileState.bytes.length.toLocaleString()} B)`;
+    refreshEncode(true);
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function clearEncFile() {
+  encFileState = null;
+  encFileBanner.classList.add('hidden');
+  encInput.classList.remove('hidden');
+}
+
+function scheduleEncode() {
+  clearTimeout(encTimer);
+  encTimer = setTimeout(() => refreshEncode(false), 120);
+}
+
+async function refreshEncode() {
+  const seq = ++encRunSeq;
+  const enc = encMode.value;
+  const ecc = encEcc.value;
+  const lineWidth = Number(encWrap.value) || 0;
+  const groupSize = Number(encGroup.value) || 0;
+  const useComp = encComp.checked;
+  const rs = ecc !== 'none' ? RS_CONFIGS[enc][ecc] : null;
+
+  encOutMeta.textContent = `${ENC_META[enc].label} · ${ECC_META[ecc].label}`;
+  encOutFootLeft.innerHTML = rs
+    ? `纠错：<b>${rs.spec}（每 ${rs.fieldMax} ${rs.unit}修 ${rs.maxFix} ${rs.unit}）</b>`
+    : '纠错：<b>CRC32 仅检错</b>';
+
+  let rawBytes, isFile = false, baseName = 'text';
+  if (encFileState) {
+    isFile = true;
+    baseName = encFileState.name;
+    rawBytes = encFileState.bytes;
+    encInFoot.innerHTML = `模式：<b>文件</b> · ${fmtBytes(rawBytes.length)}`;
+  } else {
+    const txt = encInput.value;
+    if (!txt) {
+      encOutput.value = '';
+      encResultText = '';
+      encOutFileName = 'text_bs.txt';
+      encOutName.textContent = encOutFileName;
+      encInFoot.innerHTML = '模式：<b>文本</b> · 0 B';
+      encOutFootLeft.innerHTML = rs
+        ? `纠错：<b>${rs.spec}（每 ${rs.fieldMax} ${rs.unit}修 ${rs.maxFix} ${rs.unit}）</b>`
+        : '纠错：<b>CRC32 仅检错</b>';
+      encOutFootRight.textContent = '0 字符';
+      encStatus.className = 'pill'; encStatus.textContent = '输入文本或拖入文件';
+      encCompPill.classList.add('hidden');
+      encEffPill.classList.add('hidden');
+      encSave.disabled = encCopy.disabled = encZen.disabled = encZenInline.disabled = true;
+      return;
+    }
+    rawBytes = new TextEncoder().encode(txt);
+    encInFoot.innerHTML = `模式：<b>文本</b> · ${txt.length.toLocaleString()} 字 / ${fmtBytes(rawBytes.length)}`;
+  }
+
+  encOutFileName = `${baseName}_bs.txt`;
+  encOutName.textContent = encOutFileName;
+
+  let packed;
+  if (isFile) {
+    const nameBytes = new TextEncoder().encode(baseName);
+    if (nameBytes.length > 65535) {
+      encStatus.className = 'pill err'; encStatus.textContent = '文件名过长 (>65535 B)';
+      return;
+    }
+    packed = new Uint8Array(2 + nameBytes.length + rawBytes.length);
+    new DataView(packed.buffer).setUint16(0, nameBytes.length, false);
+    packed.set(nameBytes, 2);
+    packed.set(rawBytes, 2 + nameBytes.length);
+  } else {
+    packed = rawBytes;
+  }
+
+  const { data: payload, compressed } = useComp
+    ? await deflateRawIfSmaller(packed)
+    : { data: packed, compressed: false };
+  if (seq !== encRunSeq) return;
+
+  const frame = buildFrame(payload, { compressed, isFile, enc, ecc });
+  let rawOut;
+  if (enc === 'base32') {
+    const syms = bytesToSymbols(frame, 5);
+    rawOut = symsToStr(rs ? rs.encodeInterleaved(syms) : syms, B32_ALPHA);
+  } else if (enc === 'base64') {
+    const syms = bytesToSymbols(frame, 6);
+    rawOut = symsToStr(rs ? rs.encodeInterleaved(syms) : syms, B64_ALPHA);
+  } else {
+    rawOut = encodeBase58Chunked(rs ? rs.encodeInterleaved(frame) : frame);
+  }
+
+  encResultText = formatText(rawOut, groupSize, ' ', lineWidth);
+  encOutput.value = encResultText;
+  const pureB64Len = Math.ceil((frame.length * 8) / 6);
+  const effPct = rawOut.length > 0 ? ((pureB64Len / rawOut.length) * 100).toFixed(1) : '100.0';
+  const ratio = rawBytes.length > 0 ? `${((payload.length / rawBytes.length) * 100).toFixed(1)}%` : '100%';
+  const rawSz = fmtBytes(rawBytes.length);
+  const compSz = fmtBytes(payload.length);
+  const fmtExtra = encResultText.length !== rawOut.length ? `（含排版 ${encResultText.length.toLocaleString()}）` : '';
+
+  encStatus.className = 'pill ok';
+  encStatus.textContent = `已生成 · ${rawOut.length.toLocaleString()} 字符`;
+  encCompPill.classList.remove('hidden');
+  encCompPill.className = compressed ? 'pill ok' : 'pill';
+  encCompPill.textContent = compressed
+    ? `原 ${rawSz} → 压缩 ${compSz} (${ratio})`
+    : `原 ${rawSz} · 未压缩`;
+  encEffPill.classList.remove('hidden');
+  encEffPill.textContent = `实际 ${rawOut.length.toLocaleString()} 字符 · 效率 ${effPct}% vs Base64`;
+  encOutFootLeft.innerHTML = compressed
+    ? `原 <b>${rawSz}</b> → 压缩 <b>${compSz}</b> (${ratio}) · 纠错：<b>${rs ? rs.spec : 'CRC32'}</b>`
+    : `原 <b>${rawSz}</b>（未压缩） · 纠错：<b>${rs ? rs.spec : 'CRC32'}</b>`;
+  encOutFootRight.innerHTML = `实际编码 <b>${rawOut.length.toLocaleString()}</b> 字符${fmtExtra}`;
+  encSave.disabled = encCopy.disabled = encZen.disabled = encZenInline.disabled = false;
+}
+
+document.getElementById('encPick').onclick = () => encFile.click();
+document.getElementById('encFileSwitch').onclick = () => encFile.click();
+document.getElementById('encFileRemove').onclick = () => { clearEncFile(); refreshEncode(); };
+encFile.onchange = e => { if (e.target.files[0]) setEncFile(e.target.files[0]); e.target.value = ''; };
+document.getElementById('encClear').onclick = () => { encInput.value = ''; clearEncFile(); refreshEncode(); };
+encInput.addEventListener('input', scheduleEncode);
+encMode.onchange = refreshEncode;
+encEcc.onchange = refreshEncode;
+encWrap.onchange = refreshEncode;
+encGroup.onchange = refreshEncode;
+encComp.onchange = refreshEncode;
+
+encCopy.onclick = async () => {
+  if (!encResultText) return;
+  showToast(await copyTextSafe(encResultText) ? `已复制 ${encResultText.length.toLocaleString()} 字符` : '复制失败，请手动全选复制');
+};
+encSave.onclick = () => {
+  if (!encResultText) return;
+  const blob = new Blob([encResultText], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = encOutFileName; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`已下载 ${encOutFileName}`);
+};
+// === 字号与全屏 OCR 展示 ===
+const FONT_MIN = 8, FONT_MAX = 72;
+let outFontSize = 15, zenFontSize = 22;
+try {
+  const so = Number(localStorage.getItem('qr_base_out_font'));
+  if (so >= FONT_MIN && so <= FONT_MAX) outFontSize = so;
+  const sz = Number(localStorage.getItem('qr_base_zen_font'));
+  if (sz >= FONT_MIN && sz <= FONT_MAX) zenFontSize = sz;
+} catch {}
+
+function applyOutFont(px) {
+  outFontSize = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(px)));
+  encOutput.style.fontSize = outFontSize + 'px';
+  outFontVal.textContent = outFontSize + 'px';
+  try { localStorage.setItem('qr_base_out_font', String(outFontSize)); } catch {}
+}
+function applyZenFont(px) {
+  zenFontSize = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(px)));
+  zenText.style.fontSize = zenFontSize + 'px';
+  zenFontRange.value = String(zenFontSize);
+  zenFontVal.textContent = zenFontSize + 'px';
+  try { localStorage.setItem('qr_base_zen_font', String(zenFontSize)); } catch {}
+}
+function fitZenFont() {
+  if (!encResultText || zenOverlay.classList.contains('hidden')) return;
+  const cs = getComputedStyle(zenOverlay);
+  const availH = zenOverlay.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const availW = zenOverlay.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  let lo = FONT_MIN, hi = FONT_MAX, best = FONT_MIN;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    zenText.style.fontSize = mid + 'px';
+    if (zenText.scrollHeight <= availH && zenText.scrollWidth <= availW) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  applyZenFont(best);
+  showToast(`已自适应字号：${best}px`);
+}
+applyOutFont(outFontSize);
+applyZenFont(zenFontSize);
+
+outFontDec.onclick = () => applyOutFont(outFontSize - (outFontSize > 24 ? 2 : 1));
+outFontInc.onclick = () => applyOutFont(outFontSize + (outFontSize >= 24 ? 2 : 1));
+zenFontDec.onclick = () => applyZenFont(zenFontSize - (zenFontSize > 24 ? 2 : 1));
+zenFontInc.onclick = () => applyZenFont(zenFontSize + (zenFontSize >= 24 ? 2 : 1));
+zenFontRange.oninput = () => applyZenFont(Number(zenFontRange.value));
+zenFitBtn.onclick = fitZenFont;
+zenHideBtn.onclick = () => {
+  zenOverlay.classList.add('zen-clean');
+  showToast('已隐藏工具栏 · 按 H 恢复 / ESC 退出', 2000);
+};
+zenBar.addEventListener('click', e => e.stopPropagation());
+
+function toggleZen(on) {
+  if (on && !encResultText) return;
+  zenOverlay.classList.toggle('hidden', !on);
+  if (on) {
+    zenOverlay.classList.remove('zen-clean');
+    zenText.textContent = encResultText;
+    applyZenFont(zenFontSize);
+    showToast('+/- 调字号 · Ctrl+滚轮缩放 · H 隐藏栏 · ESC 退出', 2400);
+  }
+}
+zenOverlay.addEventListener('wheel', e => {
+  if (e.ctrlKey && !zenOverlay.classList.contains('hidden')) {
+    e.preventDefault();
+    applyZenFont(zenFontSize + (e.deltaY < 0 ? 1 : -1));
+  }
+}, { passive: false });
+zenExitBtn.onclick = () => toggleZen(false);
+encZen.onclick = () => toggleZen(true);
+encZenInline.onclick = () => toggleZen(true);
+
+// === 解码 UI ===
+const decInput = document.getElementById('decInput'), decOutput = document.getElementById('decOutput');
+const decFile = document.getElementById('decFile'), decForceEnc = document.getElementById('decForceEnc');
+const decStatus = document.getElementById('decStatus'), decDl = document.getElementById('decDl'), decCopyBtn = document.getElementById('decCopyBtn');
+const decPreviewEmpty = document.getElementById('decPreviewEmpty'), decPreviewMeta = document.getElementById('decPreviewMeta');
+const decInFoot = document.getElementById('decInFoot');
+let decTimer = null, decRunSeq = 0, decDlUrl = null, decDecodedText = '';
+
+function resetDecResult(msg = '等待编码文本（支持粘贴 / 拖拽 / 上传）', cls = 'pill') {
+  decStatus.className = cls; decStatus.textContent = msg;
+  ['rState','rType','rName','rSize','rEnc','rEcc','rComp','rFix'].forEach(id => {
+    const el = document.getElementById(id); el.textContent = '-'; el.style.color = '';
+  });
+  decOutput.classList.add('hidden'); decOutput.value = '';
+  decPreviewEmpty.classList.remove('hidden');
+  decPreviewEmpty.innerHTML = '解码成功后在此预览文本内容<br>若为文件或二进制内容，点击右上角「下载还原文件」';
+  decPreviewMeta.textContent = '-';
+  decDl.classList.add('hidden');
+  decCopyBtn.disabled = true;
+  decDecodedText = '';
+}
+
+function scheduleDecode() {
+  clearTimeout(decTimer);
+  decTimer = setTimeout(runDecode, 150);
+}
+
+async function runDecode() {
+  const seq = ++decRunSeq;
+  const raw = decInput.value;
+  const compactLen = raw.replace(/\s+/g, '').length;
+  decInFoot.innerHTML = `已输入 <b>${raw.length.toLocaleString()}</b> 字符（去空白后 <b>${compactLen.toLocaleString()}</b>）`;
+  if (!compactLen) { resetDecResult(); return; }
+
+  const res = await autoDecode(raw, decForceEnc.value);
+  if (seq !== decRunSeq) return;
+
+  if (!res.ok) {
+    resetDecResult(`解码失败：${res.reason}`, 'pill err');
+    document.getElementById('rState').textContent = '失败';
+    document.getElementById('rState').style.color = 'var(--danger)';
+    decPreviewEmpty.textContent = `无法还原：${res.reason}`;
+    return;
+  }
+
+  const fname = res.isFile ? res.fileName : 'decoded.txt';
+  if (decDlUrl) URL.revokeObjectURL(decDlUrl);
+  decDlUrl = URL.createObjectURL(new Blob([res.dataBytes]));
+  decDl.href = decDlUrl;
+  decDl.download = fname;
+  decDl.classList.remove('hidden');
+
+  const encLabel = ENC_META[res.enc].label;
+  const eccLabel = ECC_META[res.ecc].label;
+  const hasFix = res.rsFixed > 0;
+
+  decStatus.className = hasFix ? 'pill warn' : 'pill ok';
+  decStatus.textContent = `解码成功 · ${encLabel} · ${eccLabel}${hasFix ? ` · 修复 ${res.rsFixed} ${res.rsUnit}` : ''}`;
+
+  document.getElementById('rState').textContent = '成功（CRC32 通过）';
+  document.getElementById('rState').style.color = 'var(--green)';
+  document.getElementById('rType').textContent = res.isFile ? '文件' : '纯文本';
+  document.getElementById('rName').textContent = res.isFile ? res.fileName : '-';
+  document.getElementById('rSize').textContent = `${fmtBytes(res.dataBytes.length)} (${res.dataBytes.length.toLocaleString()} B)`;
+  document.getElementById('rEnc').textContent = encLabel;
+  document.getElementById('rEcc').textContent = res.rsSpec ? `${eccLabel} (${res.rsSpec})` : eccLabel;
+  document.getElementById('rComp').textContent = res.compressed ? `已压缩 (${fmtBytes(res.payloadLen)})` : '未压缩';
+  const rFix = document.getElementById('rFix');
+  if (res.ecc === 'none') {
+    rFix.textContent = '未启用 RS（仅检错）';
+    rFix.style.color = 'var(--text-3)';
+  } else if (hasFix) {
+    rFix.textContent = `已修复 ${res.rsFixed} ${res.rsUnit}${res.unknown > 0 ? `（含 ${res.unknown} 非法字）` : ''}`;
+    rFix.style.color = 'var(--amber)';
+  } else {
+    rFix.textContent = '0 误码';
+    rFix.style.color = 'var(--green)';
+  }
+
+  if (!res.isFile || isProbablyUtf8Text(res.dataBytes)) {
+    decDecodedText = new TextDecoder().decode(res.dataBytes);
+    decOutput.value = decDecodedText;
+    decOutput.classList.remove('hidden');
+    decPreviewEmpty.classList.add('hidden');
+    decPreviewMeta.textContent = `${decDecodedText.length.toLocaleString()} 字符 (UTF-8)`;
+    decCopyBtn.disabled = false;
+  } else {
+    decDecodedText = '';
+    decOutput.classList.add('hidden');
+    decPreviewEmpty.classList.remove('hidden');
+    decPreviewEmpty.innerHTML = `二进制文件：<b>${res.fileName}</b> (${fmtBytes(res.dataBytes.length)})<br>请点击右上角「下载还原文件」保存`;
+    decPreviewMeta.textContent = '二进制文件';
+    decCopyBtn.disabled = true;
+  }
+}
+
+document.getElementById('decPick').onclick = () => decFile.click();
+decFile.onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => { decInput.value = reader.result; runDecode(); };
+  reader.readAsText(f, 'utf-8');
+  e.target.value = '';
+};
+document.getElementById('decPasteBtn').onclick = async () => {
+  try {
+    const txt = await navigator.clipboard.readText();
+    if (txt) { decInput.value = txt; runDecode(); showToast('已粘贴并解码'); }
+    else showToast('剪贴板中没有文本');
+  } catch {
+    decInput.focus();
+    showToast('请直接在输入框中按 Ctrl+V 粘贴');
+  }
+};
+document.getElementById('decClear').onclick = () => { decInput.value = ''; decInFoot.innerHTML = '已输入 <b>0</b> 字符（去空白后 <b>0</b>）'; resetDecResult(); };
+decCopyBtn.onclick = async () => {
+  if (!decDecodedText) return;
+  showToast(await copyTextSafe(decDecodedText) ? '已复制还原文本' : '复制失败，请手动全选复制');
+};
+decInput.addEventListener('input', scheduleDecode);
+decForceEnc.onchange = runDecode;
+
+// === 拖拽与粘贴文件支持 ===
+function bindDrop(el, onFile) {
+  el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('drag'); });
+  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('drag'); });
+  el.addEventListener('drop', e => {
+    e.preventDefault(); el.classList.remove('drag');
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) onFile(e.dataTransfer.files[0]);
+  });
+}
+bindDrop(document.getElementById('encInPane'), setEncFile);
+bindDrop(document.getElementById('decInPane'), f => {
+  const reader = new FileReader();
+  reader.onload = () => { decInput.value = reader.result; runDecode(); };
+  reader.readAsText(f, 'utf-8');
+});
+
+document.addEventListener('paste', e => {
+  const files = e.clipboardData && e.clipboardData.files;
+  if (files && files.length > 0) {
+    e.preventDefault();
+    if (viewDec.classList.contains('active')) {
+      const reader = new FileReader();
+      reader.onload = () => { decInput.value = reader.result; runDecode(); };
+      reader.readAsText(files[0], 'utf-8');
+    } else {
+      setEncFile(files[0]);
+      showToast(`已粘贴文件：${files[0].name}`);
+    }
+  }
+});
+
+document.addEventListener('keydown', e => {
+  const tag = (e.target && e.target.tagName) || '';
+  const editing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
+  const inZen = !zenOverlay.classList.contains('hidden');
+  if (inZen) {
+    if (e.key === 'Escape') { toggleZen(false); return; }
+    if (e.key === 'h' || e.key === 'H') {
+      const hidden = zenOverlay.classList.toggle('zen-clean');
+      if (hidden) showToast('已隐藏工具栏 · 按 H 恢复', 1600);
+      return;
+    }
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); applyZenFont(zenFontSize + 1); return; }
+    if (e.key === '-' || e.key === '_') { e.preventDefault(); applyZenFont(zenFontSize - 1); return; }
+    if (e.key === 'f' || e.key === 'F') { toggleZen(false); return; }
+    return;
+  }
+  if ((e.key === 'f' || e.key === 'F') && !editing && viewEnc.classList.contains('active') && encResultText) {
+    toggleZen(true);
+  }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>256 汉字字典编码 · 离线编码/解码</title>
+<style>
+:root { --bg: #f3f5f9; --surface: #ffffff; --surface-sub: #f8fafc; --border: #e2e8f0; --border-strong: #cbd5e1; --text: #0f172a; --text-2: #475569; --text-3: #64748b; --accent: #0d9488; --accent-hover: #0f766e; --accent-soft: #f0fdfa; --green: #16a34a; --green-soft: #f0fdf4; --amber: #d97706; --amber-soft: #fffbeb; --danger: #dc2626; --danger-soft: #fef2f2; --shadow-sm: 0 1px 2px rgba(15,23,42,.05); --shadow-md: 0 6px 20px -4px rgba(15,23,42,.08); --cn-font: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Heiti SC", system-ui, sans-serif; --mono: "Consolas", "SFMono-Regular", ui-monospace, monospace; }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100vh; overflow: hidden; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; }
+.topbar { height: 48px; flex-shrink: 0; padding: 0 18px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; box-shadow: var(--shadow-sm); }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 14px; white-space: nowrap; cursor: pointer; padding: 4px 8px; margin-left: -8px; border-radius: 8px; transition: background .15s; user-select: none; }
+.brand:hover { background: var(--surface-sub); }
+.modal-mask { position: fixed; inset: 0; z-index: 180; background: rgba(15,23,42,.38); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 18px; }
+.modal-card { width: min(760px, 100%); max-height: 86vh; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 50px -12px rgba(15,23,42,.25); display: flex; flex-direction: column; overflow: hidden; }
+.modal-head { flex-shrink: 0; padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--surface-sub); }
+.modal-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.modal-sub { font-size: 12px; color: var(--text-3); font-family: var(--mono); }
+.modal-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.dict-grid { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; }
+.dict-cell { border: 1px solid var(--border); border-radius: 6px; padding: 4px 0 3px; text-align: center; background: var(--surface-sub); display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.dict-cell b { font-family: var(--cn-font); font-size: 16px; line-height: 1.2; color: var(--text); font-weight: 500; }
+.dict-cell span { font-family: var(--mono); font-size: 9.5px; color: var(--text-3); line-height: 1; }
+.dict-raw { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-sub); font-family: var(--cn-font); font-size: 14px; line-height: 1.65; letter-spacing: 0.04em; color: var(--text); word-break: break-all; user-select: all; }
+.modal-foot { flex-shrink: 0; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface-sub); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.link-stat { border: none; background: transparent; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+.link-stat.teal { color: var(--accent); }
+.link-stat.amber { color: var(--amber); }
+.link-stat:hover { opacity: .8; }
+.issue-sec { display: flex; flex-direction: column; gap: 6px; }
+.issue-sec-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.issue-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.issue-table th, .issue-table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.issue-table th { background: var(--surface-sub); color: var(--text-3); font-weight: 600; }
+.issue-table td.mono { font-family: var(--mono); color: var(--text-2); white-space: nowrap; }
+.issue-table td.hz { font-family: var(--cn-font); font-size: 15px; font-weight: 600; white-space: nowrap; }
+.issue-table td.ctx { font-family: var(--cn-font); font-size: 13.5px; color: var(--text-2); word-break: break-all; }
+.issue-table mark { background: #fef08a; color: #000; padding: 0 2px; border-radius: 3px; font-weight: 700; }
+@media (max-width: 720px) { .dict-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+.brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; }
+.tabs { display: inline-flex; background: var(--surface-sub); border: 1px solid var(--border); border-radius: 8px; padding: 3px; gap: 2px; }
+.tab { border: none; background: transparent; color: var(--text-2); font-size: 13px; font-weight: 500; padding: 5px 14px; border-radius: 6px; cursor: pointer; transition: background .15s, color .15s; }
+.tab:hover { color: var(--text); }
+.tab.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); font-weight: 600; }
+.topbar-meta { font-size: 12px; color: var(--text-3); font-family: var(--mono); white-space: nowrap; }
+.view { flex: 1; min-height: 0; display: none; flex-direction: column; overflow: hidden; }
+.view.active { display: flex; }
+.toolbar { flex-shrink: 0; padding: 8px 18px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; font-size: 12.5px; }
+.tb-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 9px; }
+.btn { height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; text-decoration: none; transition: background .12s, border-color .12s; }
+.btn:hover:not(:disabled) { background: var(--surface-sub); border-color: var(--text-3); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+select { height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 12px; font-family: inherit; outline: none; }
+select:focus { border-color: var(--accent); }
+.chk { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-sub); font-size: 12px; color: var(--text-2); cursor: pointer; user-select: none; white-space: nowrap; }
+.chk input { accent-color: var(--accent); margin: 0; }
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--surface-sub); border: 1px solid var(--border); color: var(--text-2); font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pill.ok { background: var(--green-soft); border-color: #bbf7d0; color: var(--green); font-weight: 600; }
+.pill.warn { background: var(--amber-soft); border-color: #fde68a; color: var(--amber); font-weight: 600; }
+.pill.err { background: var(--danger-soft); border-color: #fecaca; color: var(--danger); font-weight: 600; }
+.workspace { flex: 1; min-height: 0; padding: 14px 18px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; overflow: hidden; }
+.workspace.dec-grid { grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr); }
+.pane { min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; overflow: hidden; position: relative; transition: border-color .15s, box-shadow .15s; }
+.pane.drag { border: 2px dashed var(--accent); background: var(--accent-soft); }
+.pane-head { flex-shrink: 0; padding: 9px 14px; border-bottom: 1px solid var(--border); background: var(--surface-sub); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pane-head-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.pane-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 7px; }
+.pane-meta { font-size: 11.5px; color: var(--text-3); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+textarea.code { flex: 1; width: 100%; height: 100%; border: none; outline: none; resize: none; padding: 14px; font-family: var(--mono); font-size: 13.5px; line-height: 1.6; color: var(--text); background: transparent; word-break: break-all; overflow: auto; }
+textarea.code.cn-out { font-family: var(--cn-font); font-size: 16px; line-height: 1.45; letter-spacing: 0.04em; color: #000; }
+textarea.code.bold { font-weight: 600; }
+textarea.code::placeholder { color: #94a3b8; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; letter-spacing: 0; font-size: 13px; font-weight: 400; }
+.file-banner { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; background: var(--surface-sub); }
+.file-badge { width: 48px; height: 48px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; }
+.file-name { font-size: 15px; font-weight: 600; color: var(--text); word-break: break-all; max-width: 90%; }
+.file-info { font-size: 12.5px; color: var(--text-3); font-family: var(--mono); }
+.pane-foot { flex-shrink: 0; padding: 7px 14px; border-top: 1px solid var(--border); background: var(--surface-sub); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-size: 12px; color: var(--text-3); }
+.pane-foot b { color: var(--text-2); font-family: var(--mono); font-weight: 600; }
+.side-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 13px 15px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.card.grow { flex: 1; min-height: 0; flex-shrink: 1; padding: 0; gap: 0; overflow: hidden; }
+.card-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.kv { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; gap: 10px; }
+.kv span { color: var(--text-3); white-space: nowrap; }
+.kv b { color: var(--text); font-family: var(--mono); text-align: right; word-break: break-all; }
+.dec-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--text-3); font-size: 13px; line-height: 1.7; gap: 8px; }
+.hidden { display: none !important; }
+.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 200; padding: 7px 14px; border-radius: 999px; background: rgba(15,23,42,.86); color: #fff; font-size: 12px; pointer-events: none; opacity: 0; transition: opacity .22s; }
+.toast.show { opacity: 1; }
+.font-ctrl { display: inline-flex; align-items: center; gap: 4px; }
+.font-ctrl .btn-xs { height: 24px; min-width: 24px; padding: 0 6px; font-size: 12px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.font-ctrl .btn-xs:hover:not(:disabled) { background: var(--surface-sub); border-color: var(--text-3); }
+.font-ctrl .btn-xs:disabled { opacity: .45; cursor: not-allowed; }
+.font-ctrl .btn-xs.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.font-ctrl .fval { min-width: 34px; text-align: center; font-size: 11.5px; font-family: var(--mono); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.zen-overlay { position: fixed; inset: 0; z-index: 150; background: #fff; padding: 8px 10px; overflow: auto; display: flex; flex-direction: column; }
+.zen-overlay.zen-clean .zen-bar { opacity: 0; pointer-events: none; }
+.zen-text { margin: 0 auto; width: 100%; max-width: 100%; white-space: pre-wrap; word-break: break-all; font-family: var(--cn-font); font-size: 20px; line-height: 1.2; letter-spacing: 0.4px; color: #000; font-weight: 400; user-select: text; }
+.zen-text.bold { font-weight: 600; }
+.zen-bar { position: fixed; right: 14px; bottom: 14px; z-index: 160; max-width: calc(100vw - 28px); flex-wrap: wrap; display: inline-flex; align-items: center; gap: 5px 6px; padding: 6px 10px; border-radius: 14px; background: rgba(255,255,255,.95); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); backdrop-filter: blur(8px); transition: opacity .18s; }
+.zen-bar .btn { height: 26px; padding: 0 8px; font-size: 12px; border-radius: 999px; }
+.zen-bar .btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.zen-bar input[type="range"] { width: 82px; accent-color: var(--accent); cursor: pointer; }
+.zen-sep { width: 1px; height: 18px; background: var(--border); flex-shrink: 0; }
+.zen-lbl { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.zen-val { min-width: 36px; text-align: center; font-size: 11.5px; font-family: var(--mono); color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.zen-stat-btn { height: 26px; padding: 0 9px; border-radius: 999px; border: 1px solid #99f6e4; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-family: var(--mono); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+.zen-stat-btn:hover { background: #ccfbf1; }
+.btn-prompt { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid #99f6e4; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.btn-prompt:hover:not(:disabled) { background: #ccfbf1; }
+.btn-prompt:disabled { opacity: .45; cursor: not-allowed; }
+kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: var(--surface-sub); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text-2); }
+@media (max-width: 900px) {
+  .workspace, .workspace.dec-grid { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; overflow: auto; }
+  .topbar-meta { display: none; }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand" id="brandDictBtn" title="点击查看并复制 256 汉字字典表">
+    <span class="brand-mark">汉</span>
+    <span>256 汉字字典编码</span>
+  </div>
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab active" id="tabEnc">编码生成</button>
+    <button type="button" class="tab" id="tabDec">汉字解码</button>
+  </div>
+  <div class="topbar-meta">纯离线单 HTML · 1字=1字节 · deflate-raw + RS(255)</div>
+</header>
+
+<!-- 编码视图 -->
+<section class="view active" id="viewEnc">
+  <div class="toolbar">
+    <div class="tb-group">
+      <button type="button" class="btn btn-primary" id="encPick">选择文件</button>
+      <input type="file" id="encFile" class="hidden">
+      <button type="button" class="btn" id="encClear">清空</button>
+      <span id="encStatus" class="pill">输入文本或拖入文件</span>
+      <span id="encCompPill" class="pill hidden"></span>
+      <span id="encLenPill" class="pill hidden"></span>
+      <button type="button" class="btn-prompt hidden" id="encPromptBtn" title="点击复制防漏字 AI 抄写提示词">复制 AI 提示词</button>
+    </div>
+    <div class="tb-group">
+      <select id="encEcc" title="纠错级别（GF(256) 字节级 RS，1字=1符号）">
+        <option value="none">纠错: 仅检错 (CRC32)</option>
+        <option value="light" selected>纠错: 轻度 RS(255,223)</option>
+        <option value="medium">纠错: 中度 RS(255,205)</option>
+      </select>
+      <select id="encWrap" title="每行汉字数（方便 AI/OCR 分行识别）">
+        <option value="0" selected>单行</option>
+        <option value="20">20 字/行</option>
+        <option value="30">30 字/行</option>
+        <option value="40">40 字/行</option>
+        <option value="50">50 字/行</option>
+      </select>
+      <label class="chk" title="需配合换行使用；行首加 01: 行号防漏行，解码自动剥离"><input type="checkbox" id="encLineNums">行号</label>
+      <select id="encGroup" title="分组空格间隔（解码自动忽略）">
+        <option value="0" selected>不分组</option>
+        <option value="4">4 字一组</option>
+        <option value="5">5 字一组</option>
+      </select>
+      <label class="chk" title="仅当 deflate-raw 压缩后更小时才启用"><input type="checkbox" id="encComp" checked>压缩</label>
+      <button type="button" class="btn" id="encZen" disabled title="视口内白底大字全屏展示 (快捷键 F)">全屏展示</button>
+      <button type="button" class="btn" id="encCopy" disabled>复制</button>
+      <button type="button" class="btn btn-primary" id="encSave" disabled>下载 _cn.txt</button>
+    </div>
+  </div>
+
+  <div class="workspace" id="encWorkspace">
+    <div class="pane" id="encInPane">
+      <div class="pane-head">
+        <div class="pane-title">原始输入（文本 / 文件）</div>
+        <div class="pane-meta" id="encInMeta">支持直接输入、Ctrl+V 粘贴文本或文件、拖拽文件</div>
+      </div>
+      <div class="pane-body">
+        <textarea id="encInput" class="code" spellcheck="false" placeholder="在这里直接输入或粘贴要编码的文本...&#10;&#10;也可以直接把文本文件拖入此区域、点击「选择文件」，或 Ctrl+V 粘贴文件。"></textarea>
+        <div id="encFileBanner" class="file-banner hidden">
+          <div class="file-badge">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          </div>
+          <div class="file-name" id="encFileName">-</div>
+          <div class="file-info" id="encFileInfo">-</div>
+          <div class="tb-group" style="margin-top:4px">
+            <button type="button" class="btn" id="encFileSwitch">更换文件</button>
+            <button type="button" class="btn" id="encFileRemove">移除并切回文本输入</button>
+          </div>
+        </div>
+      </div>
+      <div class="pane-foot">
+        <span id="encInFoot">模式：<b>文本</b> · 0 B</span>
+        <span>输出文件名：<b id="encOutName">text_cn.txt</b></span>
+      </div>
+    </div>
+
+    <div class="pane">
+      <div class="pane-head">
+        <div class="pane-title">编码结果（256 汉字字典）</div>
+        <div class="pane-head-right">
+          <div class="font-ctrl" title="调整字号、加粗或全屏">
+            <button type="button" class="btn-xs" id="outBoldBtn" title="切换加粗（抗 JPG 压缩）">B</button>
+            <button type="button" class="btn-xs" id="outFontDec" title="缩小字号">A-</button>
+            <span class="fval" id="outFontVal">16px</span>
+            <button type="button" class="btn-xs" id="outFontInc" title="放大字号">A+</button>
+            <button type="button" class="btn-xs" id="encZenInline" disabled title="视口内全屏展示 (快捷键 F)">全屏</button>
+          </div>
+        </div>
+      </div>
+      <div class="pane-body">
+        <textarea id="encOutput" class="code cn-out" readonly spellcheck="false" placeholder="编码后的汉字将实时显示在这里..."></textarea>
+      </div>
+      <div class="pane-foot">
+        <span id="encOutFootLeft">纠错：<b>RS(255,223) 每 255 字修 16 字</b></span>
+        <span id="encOutFootRight">0 个汉字</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 解码视图 -->
+<section class="view" id="viewDec">
+  <div class="toolbar">
+    <div class="tb-group">
+      <button type="button" class="btn btn-primary" id="decPick">上传 _cn.txt</button>
+      <input type="file" id="decFile" class="hidden">
+      <button type="button" class="btn" id="decPasteBtn">粘贴并解码</button>
+      <select id="decForceEcc" title="纠错级别识别">
+        <option value="auto" selected>纠错: 自动识别</option>
+        <option value="light">强制 轻度 RS(255,223)</option>
+        <option value="medium">强制 中度 RS(255,205)</option>
+        <option value="none">强制 仅检错</option>
+      </select>
+      <button type="button" class="btn" id="decClear">清空</button>
+    </div>
+    <div class="tb-group">
+      <span id="decStatus" class="pill">等待汉字编码文本（支持粘贴 / 拖拽 / 上传）</span>
+      <button type="button" class="btn" id="decCopyBtn" disabled>复制文本</button>
+      <a id="decDl" class="btn btn-primary hidden">下载还原文件</a>
+    </div>
+  </div>
+
+  <div class="workspace dec-grid" id="decWorkspace">
+    <div class="pane" id="decInPane">
+      <div class="pane-head">
+        <div class="pane-title">待解码文本（OCR / AI 识别结果）</div>
+        <div class="pane-meta">自动剥离行号、空白与标点；字典外汉字占位对齐并交给 RS 修复</div>
+      </div>
+      <div class="pane-body">
+        <textarea id="decInput" class="code cn-out" spellcheck="false" placeholder="粘贴 OCR 或视觉大模型识别出的汉字文本，或直接拖入 _cn.txt 文件...&#10;&#10;系统自动识别纠错级别、执行 GF(256) RS 纠错并校验 CRC32。"></textarea>
+      </div>
+      <div class="pane-foot">
+        <span id="decInFoot">检测到 <b>0</b> 个有效汉字</span>
+        <span>快捷键：<kbd>Ctrl+V</kbd> 直接粘贴</span>
+      </div>
+    </div>
+
+    <div class="side-col">
+      <div class="card">
+        <div class="card-title">解码结果</div>
+        <div class="kv"><span>状态</span><b id="rState">-</b></div>
+        <div class="kv"><span>数据类型</span><b id="rType">-</b></div>
+        <div class="kv"><span>文件名</span><b id="rName">-</b></div>
+        <div class="kv"><span>原始大小</span><b id="rSize">-</b></div>
+        <div class="kv"><span>纠错级别</span><b id="rEcc">-</b></div>
+        <div class="kv"><span>压缩状态</span><b id="rComp">-</b></div>
+        <div class="kv"><span>纠错修复</span><b id="rFix">-</b></div>
+      </div>
+
+      <div class="card grow">
+        <div class="pane-head">
+          <div class="pane-title">内容预览</div>
+          <div class="pane-meta" id="decPreviewMeta">-</div>
+        </div>
+        <div class="pane-body">
+          <div id="decPreviewEmpty" class="dec-empty">解码成功后在此预览文本内容<br>若为文件或二进制内容，点击右上角「下载还原文件」</div>
+          <textarea id="decOutput" class="code hidden" readonly spellcheck="false"></textarea>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="zenOverlay" class="zen-overlay hidden">
+  <pre id="zenText" class="zen-text"></pre>
+  <div id="zenBar" class="zen-bar">
+    <button type="button" class="zen-stat-btn" id="zenStatBtn" title="实时统计 · 点击复制 AI 防漏字抄写提示词">- 字/行 · - 字</button>
+    <span class="zen-sep"></span>
+    <button type="button" class="btn" id="zenBoldBtn" title="切换加粗（抗 JPG 压缩）">加粗</button>
+    <span class="zen-sep"></span>
+    <span class="zen-lbl">字号</span>
+    <button type="button" class="btn" id="zenFontDec" title="缩小字号 (-)">−</button>
+    <input type="range" id="zenFontRange" min="10" max="72" step="1" value="20" title="拖动调整全屏字号">
+    <button type="button" class="btn" id="zenFontInc" title="放大字号 (+)">+</button>
+    <span class="zen-val" id="zenFontVal">20px</span>
+    <span class="zen-sep"></span>
+    <span class="zen-lbl">宽度</span>
+    <input type="range" id="zenWidthRange" min="25" max="100" step="1" value="100" title="拖动调整整体文本宽度">
+    <span class="zen-val" id="zenWidthVal">100%</span>
+    <span class="zen-sep"></span>
+    <span class="zen-lbl">字距</span>
+    <button type="button" class="btn" id="zenGapDec" title="缩小字间距 (-0.1px)">−</button>
+    <span class="zen-val" id="zenGapVal">0.4px</span>
+    <button type="button" class="btn" id="zenGapInc" title="放大字间距 (+0.1px)">+</button>
+    <span class="zen-sep"></span>
+    <span class="zen-lbl">行高</span>
+    <button type="button" class="btn" id="zenLHDec" title="缩小行高 (-0.1)">−</button>
+    <span class="zen-val" id="zenLHVal">1.2</span>
+    <button type="button" class="btn" id="zenLHInc" title="放大行高 (+0.1)">+</button>
+    <span class="zen-sep"></span>
+    <button type="button" class="btn" id="zenFitBtn" title="自动计算铺满当前视口的最大字号">自适应</button>
+    <button type="button" class="btn" id="zenHideBtn" title="隐藏工具栏便于纯净截图 (快捷键 H)">隐藏栏</button>
+    <button type="button" class="btn btn-primary" id="zenExitBtn" title="退出全屏 (快捷键 ESC)">退出</button>
+  </div>
+</div>
+
+<div id="dictModal" class="modal-mask hidden" role="dialog" aria-modal="true">
+  <div class="modal-card" id="dictCard">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">256 汉字字典表（4~10 画 · 0 重复 · 0 形近冲突）</div>
+        <div class="modal-sub">1 个汉字 = 1 个字节（0x00 ~ 0xFF / 0 ~ 255）· 偏旁 ≤ 3 字</div>
+      </div>
+      <button type="button" class="btn" id="dictCloseBtn" title="关闭 (ESC)">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="dict-raw" id="dictRawText" title="点击可全选"></div>
+      <div class="dict-grid" id="dictGrid"></div>
+    </div>
+    <div class="modal-foot">
+      <span class="modal-sub">共 256 字 · 已内置形近字归一（如 并→井 / 免→兔 / 奈→幸 / 商→尚 及繁体）</span>
+      <div class="tb-group">
+        <button type="button" class="btn" id="dictCopyMapBtn">复制带编号表</button>
+        <button type="button" class="btn btn-primary" id="dictCopyRawBtn">一键复制 256 字</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="issueModal" class="modal-mask hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div class="modal-title">异常字符明细（字典外占位 &amp; 形近归一）</div>
+        <div class="modal-sub" id="issueModalSub">-</div>
+      </div>
+      <button type="button" class="btn" id="issueCloseBtn" title="关闭 (ESC)">关闭</button>
+    </div>
+    <div class="modal-body" id="issueModalBody"></div>
+    <div class="modal-foot">
+      <span class="modal-sub">字典外字会占位交由 RS 修复；形近归一字已先按内置表替换</span>
+      <button type="button" class="btn btn-primary" id="issueCopyBtn">复制明细</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+// === 精选 256 个 4~10 画高辨识常用简体汉字字典表（与 server.js 100% 一致，1 汉字 = 1 字节） ===
+const HANZI_DICT = '云风水火心手牙毛牛车书文方尺互瓦片反欠公分六井丹比为冬永东北左正平布石头皮龙民兄可司击卡包半立主生田白禾乐发丝台号外耳西衣血老网州产克男告含坐声走足身角弟秀赤豆谷雨青鱼虎果画奇奔单金国周垂夜尚幸武星春南重面音食首香骨美型点前勇冒弯总省高夏乘旁桌拿笑留真爱热拳益盐盾衰蚕素瓷扇展瓶胸脑肚江海泉冰冷安宝家花草茶松桥把折指信保妈姐姑过近迎床府厚快怕说读红线纸钢铁钟狗狼鸡鸭张切剑贵队阳军空竹笔米粉华羽色羊灰灯门问航班球山岩岸城加动往得病改放故双站饭饼孩师带建虾法话享思厅升医印围充鬼麦瓜世协串亚共具典能兔条乱求册卷觉刷';
+const HANZI_MAP = new Map();
+for (let i = 0; i < HANZI_DICT.length; i++) HANZI_MAP.set(HANZI_DICT[i], i);
+
+// 类 Crockford Base32 的字典外形近字 + 繁体变体自动归一化表（与 server.js 100% 一致）
+const HANZI_ALIAS_GROUPS = {
+  云:'雲',风:'風凤',车:'車',书:'書',东:'東',龙:'龍',发:'發髮',乐:'樂',丝:'絲',号:'號',产:'產',声:'聲',
+  鱼:'魚',画:'畫',单:'單',金:'鑫',国:'國',总:'總',爱:'愛',热:'熱',盐:'鹽',蚕:'蠶',脑:'腦惱恼',宝:'寶',
+  桥:'橋侨',过:'過',说:'說',读:'讀续',红:'紅',线:'線浅',纸:'紙低',钢:'鋼刚',铁:'鐵',钟:'鐘鍾种',鸡:'雞',鸭:'鴨',
+  张:'張',剑:'劍',贵:'貴',队:'隊',阳:'陽',军:'軍',笔:'筆',华:'華',灯:'燈',门:'門们',问:'問间',动:'動',
+  双:'雙',饭:'飯',饼:'餅',师:'師帅',带:'帶',虾:'蝦吓',话:'話',厅:'廳广',医:'醫区',围:'圍困',麦:'麥',协:'協',
+  亚:'亞',乱:'亂',册:'冊栅',觉:'覺',条:'條',头:'頭',点:'點',面:'麵',网:'網',为:'為',
+  井:'并开幵廾',兔:'免冤',尚:'商',幸:'辛奈',雨:'两兩',牛:'午',禾:'木本术',田:'甲由申电',白:'自百曰',
+  主:'王玉',尺:'尽',方:'万',公:'么',分:'八',欠:'久',冬:'终',石:'古右舌',皮:'波',民:'氏',兄:'只',
+  击:'出',半:'办',立:'位',台:'合',外:'处',耳:'且',西:'再',衣:'农',血:'皿',老:'考',州:'洲',
+  告:'吉',坐:'丛',弟:'第',秀:'秃',赤:'亦',青:'清',果:'呆',乘:'乖',旁:'傍',桌:'卓',真:'直',
+  衰:'哀',素:'系',瓷:'资',扇:'扁',肚:'杜',江:'汇',海:'梅悔',冰:'咏',冷:'令',
+  安:'案',茶:'查',松:'讼',折:'拆',床:'庄',厚:'原',快:'决',怕:'拍',
+  狼:'狠',切:'七',空:'穿',粉:'纷',色:'绝',羊:'兰',
+  灰:'炭',班:'斑',岩:'岂',城:'诚',往:'住',病:'痛',故:'敌',站:'沾',
+  孩:'刻',享:'亨',思:'恩',充:'允',
+  瓜:'爪',串:'中',具:'且',典:'曲',卷:'券',刷:'剧',弯:'变',省:'眉',型:'刑',
+  前:'剪',冒:'胃',夏:'复',
+};
+const HANZI_ALIAS_MAP = new Map();
+for (const [target, sources] of Object.entries(HANZI_ALIAS_GROUPS)) {
+  const idx = HANZI_MAP.get(target);
+  if (idx === undefined) continue;
+  for (const ch of sources) {
+    if (!HANZI_MAP.has(ch) && !HANZI_ALIAS_MAP.has(ch)) {
+      HANZI_ALIAS_MAP.set(ch, { idx, target });
+    }
+  }
+}
+
+const MAGIC_0 = 0x51, MAGIC_1 = 0x43, HDR_SIZE = 11;
+const FLAG_COMP = 0x01;
+const FLAG_FILE = 0x02;
+const ECC_FLAGS = { none: 0x00, light: 0x04, medium: 0x08 };
+const ECC_MASK = 0x0c;
+const ECC_META = {
+  none:   { id: 'none',   label: '仅检错',   flag: ECC_FLAGS.none },
+  light:  { id: 'light',  label: '轻度纠错', flag: ECC_FLAGS.light },
+  medium: { id: 'medium', label: '中度纠错', flag: ECC_FLAGS.medium },
+};
+
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+// === GF(2^8) + Reed-Solomon 跨块交织编解码（1 汉字 = 1 字节 = 1 符号） ===
+const GF_EXP = new Uint8Array(512), GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    GF_EXP[i] = x; GF_LOG[x] = i;
+    x <<= 1; if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+})();
+const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+const gfDiv = (a, b) => a === 0 ? 0 : GF_EXP[GF_LOG[a] + 255 - GF_LOG[b]];
+function polyMul(p, q) {
+  const r = new Uint8Array(p.length + q.length - 1);
+  for (let j = 0; j < q.length; j++) if (q[j]) {
+    for (let i = 0; i < p.length; i++) if (p[i]) r[i + j] ^= gfMul(p[i], q[j]);
+  }
+  return r;
+}
+function polyScale(p, s) {
+  const r = new Uint8Array(p.length);
+  for (let i = 0; i < p.length; i++) r[i] = gfMul(p[i], s);
+  return r;
+}
+function polyAdd(p, q) {
+  const len = Math.max(p.length, q.length), r = new Uint8Array(len);
+  for (let i = 0; i < p.length; i++) r[len - p.length + i] = p[i];
+  for (let i = 0; i < q.length; i++) r[len - q.length + i] ^= q[i];
+  return r;
+}
+function polyEval(p, x) {
+  let y = p[0];
+  for (let i = 1; i < p.length; i++) y = gfMul(y, x) ^ p[i];
+  return y;
+}
+
+function createRS256(nsym) {
+  const maxData = 255 - nsym;
+  let GEN = new Uint8Array([1]);
+  for (let i = 0; i < nsym; i++) GEN = polyMul(GEN, new Uint8Array([1, GF_EXP[i]]));
+
+  function encodeBlock(data) {
+    const out = new Uint8Array(data.length + nsym);
+    out.set(data, 0);
+    for (let i = 0; i < data.length; i++) {
+      const coef = out[i];
+      if (coef) for (let j = 1; j < GEN.length; j++) out[i + j] ^= gfMul(GEN[j], coef);
+    }
+    out.set(data, 0);
+    return out;
+  }
+
+  function decodeBlock(cw) {
+    const n = cw.length;
+    if (n <= nsym || n > 255) return { ok: false };
+    const synd = new Uint8Array(nsym);
+    let hasErr = false;
+    for (let i = 0; i < nsym; i++) {
+      const s = polyEval(cw, GF_EXP[i]);
+      synd[i] = s;
+      if (s) hasErr = true;
+    }
+    if (!hasErr) return { ok: true, data: cw.subarray(0, n - nsym), fixed: 0 };
+
+    let errLoc = new Uint8Array([1]), oldLoc = new Uint8Array([1]);
+    for (let i = 0; i < nsym; i++) {
+      let delta = synd[i];
+      for (let j = 1; j < errLoc.length; j++) {
+        delta ^= gfMul(errLoc[errLoc.length - 1 - j], synd[i - j]);
+      }
+      const oldShifted = new Uint8Array(oldLoc.length + 1);
+      oldShifted.set(oldLoc, 0);
+      oldLoc = oldShifted;
+      if (delta) {
+        if (oldLoc.length > errLoc.length) {
+          const newLoc = polyScale(oldLoc, delta);
+          oldLoc = polyScale(errLoc, gfDiv(1, delta));
+          errLoc = newLoc;
+        }
+        errLoc = polyAdd(errLoc, polyScale(oldLoc, delta));
+      }
+    }
+    let lead = 0;
+    while (lead < errLoc.length && errLoc[lead] === 0) lead++;
+    if (lead) errLoc = errLoc.subarray(lead);
+    const errs = errLoc.length - 1;
+    if (errs <= 0 || errs * 2 > nsym) return { ok: false };
+
+    const errPos = [];
+    for (let i = 0; i < n; i++) {
+      if (polyEval(errLoc, GF_EXP[255 - i]) === 0) errPos.push(n - 1 - i);
+    }
+    if (errPos.length !== errs) return { ok: false };
+
+    const sRev = new Uint8Array(nsym);
+    for (let i = 0; i < nsym; i++) sRev[i] = synd[nsym - 1 - i];
+    const prod = polyMul(sRev, errLoc);
+    const errEval = prod.subarray(Math.max(0, prod.length - nsym));
+    const out = new Uint8Array(cw);
+    for (let k = 0; k < errs; k++) {
+      const pos = errPos[k];
+      const pMod = (n - 1 - pos) % 255;
+      const xi = GF_EXP[pMod];
+      const xiInv = GF_EXP[(255 - pMod) % 255];
+      let denom = 0;
+      for (let j = errLoc.length - 2; j >= 0; j -= 2) {
+        const pow = (errLoc.length - 1 - j) - 1;
+        denom ^= gfMul(errLoc[j], GF_EXP[(GF_LOG[xiInv] * pow) % 255]);
+      }
+      if (denom === 0) return { ok: false };
+      out[pos] ^= gfMul(xi, gfDiv(polyEval(errEval, xiInv), denom));
+    }
+    for (let i = 0; i < nsym; i++) {
+      if (polyEval(out, GF_EXP[i]) !== 0) return { ok: false };
+    }
+    return { ok: true, data: out.subarray(0, n - nsym), fixed: errs };
+  }
+
+  function encodeInterleaved(data) {
+    if (data.length === 0) return new Uint8Array(0);
+    const blocks = [];
+    let total = 0;
+    for (let off = 0; off < data.length; off += maxData) {
+      const b = encodeBlock(data.subarray(off, Math.min(data.length, off + maxData)));
+      blocks.push(b); total += b.length;
+    }
+    const out = new Uint8Array(total);
+    const maxLen = blocks[0].length;
+    let k = 0;
+    for (let j = 0; j < maxLen; j++) {
+      for (let i = 0; i < blocks.length; i++) {
+        if (j < blocks[i].length) out[k++] = blocks[i][j];
+      }
+    }
+    return out;
+  }
+
+  function decodeInterleaved(wire) {
+    if (wire.length <= nsym) return { ok: false, badBlocks: 1, totalBlocks: 1 };
+    const nBlocks = Math.ceil(wire.length / 255);
+    const origLen = wire.length - nBlocks * nsym;
+    if (origLen <= 0) return { ok: false, badBlocks: nBlocks, totalBlocks: nBlocks };
+    const dLens = [];
+    for (let off = 0; off < origLen; off += maxData) dLens.push(Math.min(maxData, origLen - off));
+    if (dLens.length !== nBlocks) return { ok: false, badBlocks: nBlocks, totalBlocks: nBlocks };
+    const wLens = dLens.map(d => d + nsym);
+    const blocks = wLens.map(w => new Uint8Array(w));
+    const maxLen = wLens[0];
+    let k = 0;
+    for (let j = 0; j < maxLen; j++) {
+      for (let i = 0; i < blocks.length; i++) {
+        if (j < wLens[i]) blocks[i][j] = wire[k++];
+      }
+    }
+    const out = new Uint8Array(origLen);
+    let off = 0, totalFixed = 0, badBlocks = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      const r = decodeBlock(blocks[i]);
+      if (!r.ok) { badBlocks++; continue; }
+      out.set(r.data, off);
+      off += dLens[i];
+      totalFixed += r.fixed;
+    }
+    if (badBlocks > 0) return { ok: false, badBlocks, totalBlocks: nBlocks };
+    return { ok: true, data: out, fixed: totalFixed, totalBlocks: nBlocks };
+  }
+
+  return { nsym, maxData, maxFix: nsym >> 1, spec: `RS(255,${maxData})`, encodeInterleaved, decodeInterleaved };
+}
+
+const RS_MODES = {
+  light:  createRS256(32),
+  medium: createRS256(50),
+};
+
+async function deflateRawIfSmaller(raw) {
+  if (typeof CompressionStream === 'undefined') return { data: raw, compressed: false };
+  try {
+    const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const comp = new Uint8Array(await new Response(stream).arrayBuffer());
+    return comp.length < raw.length ? { data: comp, compressed: true } : { data: raw, compressed: false };
+  } catch {
+    return { data: raw, compressed: false };
+  }
+}
+
+async function inflateRawBytes(data) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('浏览器不支持 DecompressionStream，请使用新版 Chrome/Edge');
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function buildFrame(payload, { compressed, isFile, ecc }) {
+  const hdr = new Uint8Array(HDR_SIZE);
+  const hv = new DataView(hdr.buffer);
+  hdr[0] = MAGIC_0; hdr[1] = MAGIC_1;
+  hdr[2] = (compressed ? FLAG_COMP : 0) | (isFile ? FLAG_FILE : 0) | ECC_FLAGS[ecc];
+  hv.setUint32(3, payload.length, false);
+  hv.setUint32(7, 0, false);
+  const crcBuf = new Uint8Array(HDR_SIZE + payload.length);
+  crcBuf.set(hdr, 0); crcBuf.set(payload, HDR_SIZE);
+  hv.setUint32(7, crc32(crcBuf), false);
+  const frame = new Uint8Array(HDR_SIZE + payload.length);
+  frame.set(hdr, 0); frame.set(payload, HDR_SIZE);
+  return frame;
+}
+
+function bytesToHanzi(bytes) {
+  const out = new Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) out[i] = HANZI_DICT[bytes[i]];
+  return out.join('');
+}
+
+function formatHanzi(rawStr, { groupSize = 0, separator = ' ', lineWidth = 0, lineNumbers = false }) {
+  const joinGroups = s => {
+    if (groupSize > 0 && separator) {
+      const gs = [];
+      for (let i = 0; i < s.length; i += groupSize) gs.push(s.slice(i, i + groupSize));
+      return gs.join(separator);
+    }
+    return s;
+  };
+  if (lineWidth > 0) {
+    const lines = [];
+    const totalLines = Math.ceil(rawStr.length / lineWidth);
+    const pad = Math.max(2, String(totalLines).length);
+    for (let i = 0, idx = 1; i < rawStr.length; i += lineWidth, idx++) {
+      const body = joinGroups(rawStr.slice(i, i + lineWidth));
+      lines.push(lineNumbers ? `${String(idx).padStart(pad, '0')}: ${body}` : body);
+    }
+    return lines.join('\n');
+  }
+  return joinGroups(rawStr);
+}
+
+function parseHanzi(inputStr) {
+  const lines = inputStr.split(/\r?\n/);
+  const bytes = [];
+  let unknown = 0, aliasFixed = 0;
+  const aliasHits = new Map();
+  const aliasList = [];
+  const unknownList = [];
+  for (let li = 0; li < lines.length; li++) {
+    const rawLine = lines[li];
+    const m = rawLine.match(/^\s*\d{1,5}\s*[:：|、.\-]\s*/);
+    const prefixLen = m ? m[0].length : 0;
+    const line = rawLine.slice(prefixLen);
+    for (let ci = 0; ci < line.length; ci++) {
+      const ch = line[ci];
+      const v = HANZI_MAP.get(ch);
+      if (v !== undefined) {
+        bytes.push(v);
+      } else {
+        const a = HANZI_ALIAS_MAP.get(ch);
+        if (a !== undefined) {
+          bytes.push(a.idx);
+          aliasFixed++;
+          const key = `${ch}→${a.target}`;
+          aliasHits.set(key, (aliasHits.get(key) || 0) + 1);
+          const s = Math.max(0, ci - 4), e = Math.min(line.length, ci + 5);
+          aliasList.push({ ch, target: a.target, line: li + 1, col: prefixLen + ci + 1, pre: line.slice(s, ci), post: line.slice(ci + 1, e) });
+        } else if (/[\u4e00-\u9fff]/.test(ch)) {
+          bytes.push(0); unknown++;
+          const s = Math.max(0, ci - 4), e = Math.min(line.length, ci + 5);
+          unknownList.push({ ch, line: li + 1, col: prefixLen + ci + 1, pre: line.slice(s, ci), post: line.slice(ci + 1, e) });
+        }
+      }
+    }
+  }
+  return { bytes: new Uint8Array(bytes), unknown, aliasFixed, aliasHits, aliasList, unknownList };
+}
+
+async function tryDecodeWith(parsed, ecc) {
+  if (parsed.bytes.length === 0) return { ok: false, reason: '未检测到有效编码汉字' };
+  const rs = ecc !== 'none' ? RS_MODES[ecc] : null;
+  if (parsed.unknown > 0 && !rs) {
+    return { ok: false, unknown: parsed.unknown, reason: `包含 ${parsed.unknown} 个字典外汉字` };
+  }
+  let frameBytes = parsed.bytes, rsFixed = 0, totalBlocks = 0;
+  if (rs) {
+    const r = rs.decodeInterleaved(parsed.bytes);
+    if (!r.ok) return { ok: false, rsFail: true, badBlocks: r.badBlocks, totalBlocks: r.totalBlocks, unknown: parsed.unknown, reason: `RS 纠错失败（${r.badBlocks}/${r.totalBlocks} 块超限）` };
+    frameBytes = r.data; rsFixed = r.fixed; totalBlocks = r.totalBlocks;
+  }
+
+  if (frameBytes.length < HDR_SIZE) return { ok: false, reason: '长度不足以包含帧头' };
+  if (frameBytes[0] !== MAGIC_0 || frameBytes[1] !== MAGIC_1) return { ok: false, reason: '魔数不匹配' };
+  const flags = frameBytes[2];
+  if ((flags & ECC_MASK) !== ECC_FLAGS[ecc]) return { ok: false, magicHit: true, reason: '纠错级别不匹配' };
+
+  const hv = new DataView(frameBytes.buffer, frameBytes.byteOffset, HDR_SIZE);
+  const origPayloadLen = hv.getUint32(3, false);
+  const expectedCrc = hv.getUint32(7, false);
+  if (origPayloadLen !== frameBytes.length - HDR_SIZE) {
+    return { ok: false, magicHit: true, reason: `载荷长度不匹配 (期望 ${origPayloadLen}, 实际 ${frameBytes.length - HDR_SIZE})` };
+  }
+
+  const payload = frameBytes.subarray(HDR_SIZE, HDR_SIZE + origPayloadLen);
+  const crcBuf = new Uint8Array(HDR_SIZE + origPayloadLen);
+  crcBuf.set(frameBytes.subarray(0, HDR_SIZE), 0);
+  crcBuf[7] = crcBuf[8] = crcBuf[9] = crcBuf[10] = 0;
+  crcBuf.set(payload, HDR_SIZE);
+  if (crc32(crcBuf) !== expectedCrc) {
+    return { ok: false, magicHit: true, crcFail: true, reason: `CRC32 校验失败（${ecc === 'none' ? '仅检错模式无法修复' : '纠错后仍不完整'}）` };
+  }
+
+  const compressed = !!(flags & FLAG_COMP);
+  const isFile = !!(flags & FLAG_FILE);
+  const unpacked = compressed ? await inflateRawBytes(payload) : payload;
+  let fileName = '', dataBytes = unpacked;
+  if (isFile) {
+    if (unpacked.length < 2) return { ok: false, reason: '文件帧格式损坏' };
+    const nameLen = new DataView(unpacked.buffer, unpacked.byteOffset, 2).getUint16(0, false);
+    if (2 + nameLen > unpacked.length) return { ok: false, reason: '文件名长度异常' };
+    fileName = new TextDecoder().decode(unpacked.subarray(2, 2 + nameLen));
+    dataBytes = unpacked.subarray(2 + nameLen);
+  }
+
+  return {
+    ok: true, ecc, compressed, isFile, fileName, dataBytes,
+    payloadLen: origPayloadLen, rsFixed,
+    rsSpec: rs ? rs.spec : '',
+    totalBlocks, unknown: parsed.unknown,
+    aliasFixed: parsed.aliasFixed,
+    aliasHits: parsed.aliasHits,
+  };
+}
+
+async function autoDecode(inputStr, forceEcc = 'auto') {
+  const parsed = parseHanzi(inputStr);
+  const eccs = forceEcc && forceEcc !== 'auto' ? [forceEcc] : ['light', 'medium', 'none'];
+  let bestFail = null;
+  for (const ecc of eccs) {
+    const res = await tryDecodeWith(parsed, ecc);
+    if (res.ok) return res;
+    if (res.magicHit || res.crcFail) {
+      if (!bestFail || res.crcFail) bestFail = res;
+    } else if (!bestFail) bestFail = res;
+  }
+  return bestFail || { ok: false, reason: '未识别到有效汉字编码数据' };
+}
+
+function fmtBytes(n) {
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function isProbablyUtf8Text(bytes) {
+  if (bytes.length > 300 * 1024) return false;
+  const checkLen = Math.min(bytes.length, 4096);
+  for (let i = 0; i < checkLen; i++) if (bytes[i] === 0) return false;
+  try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); return true; } catch { return false; }
+}
+
+async function copyTextSafe(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  return ok;
+}
+
+// === UI 引用与状态 ===
+const tabEnc = document.getElementById('tabEnc'), tabDec = document.getElementById('tabDec');
+const viewEnc = document.getElementById('viewEnc'), viewDec = document.getElementById('viewDec');
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function showToast(msg, ms = 2200) {
+  toastEl.textContent = msg; toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+}
+function switchTab(which) {
+  const isEnc = which === 'enc';
+  tabEnc.classList.toggle('active', isEnc); tabDec.classList.toggle('active', !isEnc);
+  viewEnc.classList.toggle('active', isEnc); viewDec.classList.toggle('active', !isEnc);
+}
+tabEnc.onclick = () => switchTab('enc');
+tabDec.onclick = () => switchTab('dec');
+
+// === 编码 UI ===
+const encInput = document.getElementById('encInput'), encOutput = document.getElementById('encOutput');
+const encFile = document.getElementById('encFile'), encFileBanner = document.getElementById('encFileBanner');
+const encEcc = document.getElementById('encEcc'), encWrap = document.getElementById('encWrap'), encLineNums = document.getElementById('encLineNums');
+const encGroup = document.getElementById('encGroup'), encComp = document.getElementById('encComp');
+const encStatus = document.getElementById('encStatus'), encCompPill = document.getElementById('encCompPill'), encLenPill = document.getElementById('encLenPill');
+const encPromptBtn = document.getElementById('encPromptBtn');
+const encSave = document.getElementById('encSave'), encCopy = document.getElementById('encCopy'), encZen = document.getElementById('encZen'), encZenInline = document.getElementById('encZenInline');
+const encOutFootLeft = document.getElementById('encOutFootLeft'), encOutFootRight = document.getElementById('encOutFootRight');
+const encInFoot = document.getElementById('encInFoot'), encOutName = document.getElementById('encOutName');
+const outBoldBtn = document.getElementById('outBoldBtn'), outFontDec = document.getElementById('outFontDec'), outFontInc = document.getElementById('outFontInc'), outFontVal = document.getElementById('outFontVal');
+const zenOverlay = document.getElementById('zenOverlay'), zenText = document.getElementById('zenText'), zenBar = document.getElementById('zenBar');
+const zenBoldBtn = document.getElementById('zenBoldBtn'), zenStatBtn = document.getElementById('zenStatBtn'), zenFontDec = document.getElementById('zenFontDec'), zenFontInc = document.getElementById('zenFontInc'), zenFontRange = document.getElementById('zenFontRange'), zenFontVal = document.getElementById('zenFontVal');
+const zenWidthRange = document.getElementById('zenWidthRange'), zenWidthVal = document.getElementById('zenWidthVal');
+const zenGapDec = document.getElementById('zenGapDec'), zenGapInc = document.getElementById('zenGapInc'), zenGapVal = document.getElementById('zenGapVal');
+const zenLHDec = document.getElementById('zenLHDec'), zenLHInc = document.getElementById('zenLHInc'), zenLHVal = document.getElementById('zenLHVal');
+const zenFitBtn = document.getElementById('zenFitBtn'), zenHideBtn = document.getElementById('zenHideBtn'), zenExitBtn = document.getElementById('zenExitBtn');
+
+let encFileState = null, encResultText = '', encOutFileName = 'text_cn.txt', encRunSeq = 0, encTimer = null;
+
+function setEncFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    encFileState = { name: file.name, bytes: new Uint8Array(reader.result) };
+    encInput.classList.add('hidden');
+    encFileBanner.classList.remove('hidden');
+    document.getElementById('encFileName').textContent = file.name;
+    document.getElementById('encFileInfo').textContent = `${fmtBytes(encFileState.bytes.length)} (${encFileState.bytes.length.toLocaleString()} B)`;
+    refreshEncode();
+  };
+  reader.readAsArrayBuffer(file);
+}
+function clearEncFile() {
+  encFileState = null;
+  encFileBanner.classList.add('hidden');
+  encInput.classList.remove('hidden');
+}
+function scheduleEncode() { clearTimeout(encTimer); encTimer = setTimeout(refreshEncode, 120); }
+
+async function refreshEncode() {
+  const seq = ++encRunSeq;
+  const ecc = encEcc.value;
+  const lineWidth = Number(encWrap.value) || 0;
+  const lineNumbers = encLineNums.checked;
+  const groupSize = Number(encGroup.value) || 0;
+  const useComp = encComp.checked;
+  const rs = ecc !== 'none' ? RS_MODES[ecc] : null;
+
+  let rawBytes, isFile = false, baseName = 'text';
+  if (encFileState) {
+    isFile = true; baseName = encFileState.name; rawBytes = encFileState.bytes;
+    encInFoot.innerHTML = `模式：<b>文件</b> · ${fmtBytes(rawBytes.length)}`;
+  } else {
+    const txt = encInput.value;
+    if (!txt) {
+      encOutput.value = ''; encResultText = '';
+      encOutFileName = 'text_cn.txt'; encOutName.textContent = encOutFileName;
+      encInFoot.innerHTML = '模式：<b>文本</b> · 0 B';
+      encOutFootLeft.innerHTML = rs ? `纠错：<b>${rs.spec} 每 255 字修 ${rs.maxFix} 字</b>` : '纠错：<b>CRC32 仅检错</b>';
+      encOutFootRight.textContent = '0 个汉字';
+      encStatus.className = 'pill'; encStatus.textContent = '输入文本或拖入文件';
+      encCompPill.classList.add('hidden'); encLenPill.classList.add('hidden'); encPromptBtn.classList.add('hidden');
+      lastHanziLen = 0; lastLineMetrics = null;
+      encSave.disabled = encCopy.disabled = encZen.disabled = encZenInline.disabled = true;
+      return;
+    }
+    rawBytes = new TextEncoder().encode(txt);
+    encInFoot.innerHTML = `模式：<b>文本</b> · ${txt.length.toLocaleString()} 字 / ${fmtBytes(rawBytes.length)}`;
+  }
+
+  encOutFileName = `${baseName}_cn.txt`;
+  encOutName.textContent = encOutFileName;
+
+  let packed;
+  if (isFile) {
+    const nameBytes = new TextEncoder().encode(baseName);
+    if (nameBytes.length > 65535) { encStatus.className = 'pill err'; encStatus.textContent = '文件名过长 (>65535 B)'; return; }
+    packed = new Uint8Array(2 + nameBytes.length + rawBytes.length);
+    new DataView(packed.buffer).setUint16(0, nameBytes.length, false);
+    packed.set(nameBytes, 2); packed.set(rawBytes, 2 + nameBytes.length);
+  } else {
+    packed = rawBytes;
+  }
+
+  const { data: payload, compressed } = useComp
+    ? await deflateRawIfSmaller(packed)
+    : { data: packed, compressed: false };
+  if (seq !== encRunSeq) return;
+
+  const frame = buildFrame(payload, { compressed, isFile, ecc });
+  const wire = rs ? rs.encodeInterleaved(frame) : frame;
+  const rawOut = bytesToHanzi(wire);
+  encResultText = formatHanzi(rawOut, { groupSize, separator: ' ', lineWidth, lineNumbers });
+  encOutput.value = encResultText;
+
+  const ratio = rawBytes.length > 0 ? `${((payload.length / rawBytes.length) * 100).toFixed(1)}%` : '100%';
+  const rawSz = fmtBytes(rawBytes.length);
+  const compSz = fmtBytes(payload.length);
+  const b64Len = Math.ceil((frame.length * 8) / 6);
+  const vsB64 = b64Len > 0 ? `${((rawOut.length / b64Len) * 100).toFixed(0)}%` : '100%';
+
+  encStatus.className = 'pill ok';
+  encStatus.textContent = `已生成`;
+  encCompPill.classList.remove('hidden');
+  encCompPill.className = compressed ? 'pill ok' : 'pill';
+  encCompPill.textContent = compressed ? `原 ${rawSz} → 压缩 ${compSz} (${ratio})` : `原 ${rawSz} · 未压缩`;
+  lastHanziLen = rawOut.length;
+  encLenPill.classList.remove('hidden');
+  encLenPill.textContent = `实际 ${rawOut.length.toLocaleString()} 个汉字（字数为 Base64 的 ${vsB64}）`;
+  encPromptBtn.classList.remove('hidden');
+  encOutFootLeft.innerHTML = compressed
+    ? `原 <b>${rawSz}</b> → 压缩 <b>${compSz}</b> (${ratio}) · 纠错：<b>${rs ? rs.spec : 'CRC32'}</b>`
+    : `原 <b>${rawSz}</b>（未压缩） · 纠错：<b>${rs ? rs.spec : 'CRC32'}</b>`;
+  encOutFootRight.innerHTML = `实际编码 <b>${rawOut.length.toLocaleString()}</b> 个汉字${lineWidth > 0 ? `（${Math.ceil(rawOut.length / lineWidth)} 行）` : ''}`;
+  encSave.disabled = encCopy.disabled = encZen.disabled = encZenInline.disabled = false;
+  updatePromptUI();
+}
+
+document.getElementById('encPick').onclick = () => encFile.click();
+document.getElementById('encFileSwitch').onclick = () => encFile.click();
+document.getElementById('encFileRemove').onclick = () => { clearEncFile(); refreshEncode(); };
+encFile.onchange = e => { if (e.target.files[0]) setEncFile(e.target.files[0]); e.target.value = ''; };
+document.getElementById('encClear').onclick = () => { encInput.value = ''; clearEncFile(); refreshEncode(); };
+encInput.addEventListener('input', scheduleEncode);
+encEcc.onchange = refreshEncode;
+encWrap.onchange = refreshEncode;
+encLineNums.onchange = () => {
+  if (encLineNums.checked && Number(encWrap.value) === 0) {
+    encWrap.value = '30';
+    showToast('已自动设为 30 字/行以启用行号');
+  }
+  refreshEncode();
+};
+encGroup.onchange = refreshEncode;
+encComp.onchange = refreshEncode;
+
+encCopy.onclick = async () => {
+  if (!encResultText) return;
+  showToast(await copyTextSafe(encResultText) ? `已复制 ${encResultText.length.toLocaleString()} 字符` : '复制失败，请手动全选复制');
+};
+encSave.onclick = () => {
+  if (!encResultText) return;
+  const blob = new Blob([encResultText], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = encOutFileName; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`已下载 ${encOutFileName}`);
+};
+
+// === 字号、加粗、宽度、字距、行高与视口内全屏（全部持久化至 localStorage） ===
+const FONT_MIN = 10, FONT_MAX = 72;
+const WIDTH_MIN = 25, WIDTH_MAX = 100;
+const GAP_MIN = -1.0, GAP_MAX = 12.0;
+const LH_MIN = 1.0, LH_MAX = 2.5;
+const round1 = n => Math.round(n * 10) / 10;
+
+let outFontSize = 16, zenFontSize = 20, isBold = false;
+let zenWidth = 100, zenGap = 0.4, zenLH = 1.2;
+try {
+  const so = Number(localStorage.getItem('qr_cn_out_font'));
+  if (so >= FONT_MIN && so <= FONT_MAX) outFontSize = so;
+  const sz = Number(localStorage.getItem('qr_cn_zen_font'));
+  if (sz >= FONT_MIN && sz <= FONT_MAX) zenFontSize = sz;
+  isBold = localStorage.getItem('qr_cn_bold') === '1';
+  const sw = Number(localStorage.getItem('qr_cn_zen_width'));
+  if (sw >= WIDTH_MIN && sw <= WIDTH_MAX) zenWidth = sw;
+  const sgRaw = localStorage.getItem('qr_cn_zen_gap');
+  if (sgRaw !== null && !Number.isNaN(Number(sgRaw))) {
+    const sg = Number(sgRaw);
+    if (sg >= GAP_MIN && sg <= GAP_MAX) zenGap = round1(sg);
+  }
+  const sl = Number(localStorage.getItem('qr_cn_zen_lh'));
+  if (sl >= LH_MIN && sl <= LH_MAX) zenLH = round1(sl);
+} catch {}
+
+let lastHanziLen = 0, lastLineMetrics = null;
+function measureVisualLines(el) {
+  const text = el.textContent || '';
+  if (!text) return null;
+  const linePrefixRe = /^\s*\d{1,5}\s*[:：|、.\-]\s*/;
+  const explicitLines = text.split('\n');
+  if (explicitLines.length > 1) {
+    const hasNums = explicitLines.every(l => linePrefixRe.test(l));
+    const counts = explicitLines.map(l => l.replace(linePrefixRe, '').replace(/\s+/g, '').length);
+    const total = counts.reduce((a, b) => a + b, 0);
+    return { perLine: counts[0], lines: counts.length, lastLen: counts[counts.length - 1], total, hasNums };
+  }
+  const total = text.replace(/\s+/g, '').length;
+  const node = el.firstChild;
+  if (!node || node.nodeType !== 3 || !node.length) return { perLine: total, lines: 1, lastLen: total, total, hasNums: false };
+  const range = document.createRange();
+  range.setStart(node, 0); range.setEnd(node, 1);
+  const firstRect = range.getClientRects()[0];
+  if (!firstRect) return { perLine: total, lines: 1, lastLen: total, total, hasNums: false };
+  const y0 = firstRect.top;
+  let lo = 1, hi = node.length, cut = node.length;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    range.setStart(node, mid - 1); range.setEnd(node, mid);
+    const r = range.getClientRects()[0];
+    if (r && Math.abs(r.top - y0) < firstRect.height * 0.5) { cut = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  const perLine = text.slice(0, cut).replace(/\s+/g, '').length || total;
+  const lines = perLine > 0 ? Math.ceil(total / perLine) : 1;
+  const lastLen = total - (lines - 1) * perLine;
+  return { perLine, lines, lastLen, total, hasNums: false };
+}
+function buildAiPrompt(m) {
+  if (!m || !m.total) return '';
+  const numTip = m.hasNums ? '忽略每行行首行号，' : '';
+  if (m.lines <= 1) {
+    return `严格逐字抄写，${numTip}特别注意保留连续重复字（如 队队、片片、脑脑），共 1 行，总共 ${m.total} 字。`;
+  }
+  const lastTip = m.lastLen === m.perLine ? '' : `（最后一行 ${m.lastLen} 字除外）`;
+  return `严格逐字抄写，${numTip}特别注意保留连续重复字（如 队队、片片、脑脑），每行必须恰好 ${m.perLine} 个字${lastTip}，总共 ${m.total} 字。`;
+}
+function updatePromptUI() {
+  if (!lastHanziLen) return;
+  let m = null;
+  if (!zenOverlay.classList.contains('hidden')) {
+    m = measureVisualLines(zenText);
+    if (m) lastLineMetrics = m;
+  } else if (lastLineMetrics && lastLineMetrics.total === lastHanziLen) {
+    m = lastLineMetrics;
+  } else {
+    const lw = Number(encWrap.value) || 0;
+    if (lw > 0) {
+      const lines = Math.ceil(lastHanziLen / lw);
+      m = { perLine: lw, lines, lastLen: lastHanziLen - (lines - 1) * lw, total: lastHanziLen, hasNums: encLineNums.checked };
+    } else {
+      m = { perLine: 0, lines: 0, lastLen: 0, total: lastHanziLen, hasNums: false };
+    }
+  }
+  if (m && m.perLine > 0) {
+    zenStatBtn.textContent = `${m.perLine}字/行 · ${m.lines}行 · ${m.total}字`;
+    encPromptBtn.textContent = `复制提示词 (${m.perLine}字/行 · 共${m.total}字)`;
+    encPromptBtn.title = buildAiPrompt(m);
+  } else {
+    zenStatBtn.textContent = `共 ${lastHanziLen} 字`;
+    encPromptBtn.textContent = `复制提示词 (共${lastHanziLen}字)`;
+    encPromptBtn.title = `严格逐字抄写，特别注意保留连续重复字（如 队队、片片、脑脑），总共 ${lastHanziLen} 字。`;
+  }
+}
+async function copyCurrentPrompt() {
+  if (!lastHanziLen) return;
+  updatePromptUI();
+  const m = (lastLineMetrics && lastLineMetrics.total === lastHanziLen)
+    ? lastLineMetrics
+    : (() => {
+        const lw = Number(encWrap.value) || 0;
+        if (lw > 0) {
+          const lines = Math.ceil(lastHanziLen / lw);
+          return { perLine: lw, lines, lastLen: lastHanziLen - (lines - 1) * lw, total: lastHanziLen, hasNums: encLineNums.checked };
+        }
+        return { perLine: 0, lines: 0, lastLen: 0, total: lastHanziLen, hasNums: false };
+      })();
+  const txt = m.perLine > 0
+    ? buildAiPrompt(m)
+    : `严格逐字抄写，特别注意保留连续重复字（如 队队、片片、脑脑），总共 ${m.total} 字。`;
+  showToast(await copyTextSafe(txt) ? '已复制 AI 抄写提示词' : '复制失败');
+}
+encPromptBtn.onclick = copyCurrentPrompt;
+zenStatBtn.onclick = copyCurrentPrompt;
+
+function applyOutFont(px) {
+  outFontSize = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(px)));
+  encOutput.style.fontSize = outFontSize + 'px';
+  outFontVal.textContent = outFontSize + 'px';
+  try { localStorage.setItem('qr_cn_out_font', String(outFontSize)); } catch {}
+}
+function applyZenFont(px) {
+  zenFontSize = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(px)));
+  zenText.style.fontSize = zenFontSize + 'px';
+  zenFontRange.value = String(zenFontSize);
+  zenFontVal.textContent = zenFontSize + 'px';
+  try { localStorage.setItem('qr_cn_zen_font', String(zenFontSize)); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function applyZenWidth(pct) {
+  zenWidth = Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, Math.round(pct)));
+  zenText.style.width = zenWidth + '%';
+  zenWidthRange.value = String(zenWidth);
+  zenWidthVal.textContent = zenWidth + '%';
+  try { localStorage.setItem('qr_cn_zen_width', String(zenWidth)); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function applyZenGap(px) {
+  zenGap = round1(Math.max(GAP_MIN, Math.min(GAP_MAX, px)));
+  zenText.style.letterSpacing = zenGap.toFixed(1) + 'px';
+  zenGapVal.textContent = zenGap.toFixed(1) + 'px';
+  try { localStorage.setItem('qr_cn_zen_gap', zenGap.toFixed(1)); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function applyZenLH(lh) {
+  zenLH = round1(Math.max(LH_MIN, Math.min(LH_MAX, lh)));
+  zenText.style.lineHeight = zenLH.toFixed(1);
+  zenLHVal.textContent = zenLH.toFixed(1);
+  try { localStorage.setItem('qr_cn_zen_lh', zenLH.toFixed(1)); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function applyBold(on) {
+  isBold = !!on;
+  encOutput.classList.toggle('bold', isBold);
+  zenText.classList.toggle('bold', isBold);
+  outBoldBtn.classList.toggle('on', isBold);
+  zenBoldBtn.classList.toggle('on', isBold);
+  try { localStorage.setItem('qr_cn_bold', isBold ? '1' : '0'); } catch {}
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+}
+function fitZenFont() {
+  if (!encResultText || zenOverlay.classList.contains('hidden')) return;
+  const cs = getComputedStyle(zenOverlay);
+  const availH = zenOverlay.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const availW = (zenOverlay.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) * (zenWidth / 100);
+  let lo = FONT_MIN, hi = FONT_MAX, best = FONT_MIN;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    zenText.style.fontSize = mid + 'px';
+    if (zenText.scrollHeight <= availH && zenText.scrollWidth <= availW + 1) { best = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  applyZenFont(best);
+  showToast(`已自适应字号：${best}px`);
+}
+applyOutFont(outFontSize);
+applyZenFont(zenFontSize);
+applyZenWidth(zenWidth);
+applyZenGap(zenGap);
+applyZenLH(zenLH);
+applyBold(isBold);
+
+outBoldBtn.onclick = () => applyBold(!isBold);
+zenBoldBtn.onclick = () => applyBold(!isBold);
+outFontDec.onclick = () => applyOutFont(outFontSize - (outFontSize > 24 ? 2 : 1));
+outFontInc.onclick = () => applyOutFont(outFontSize + (outFontSize >= 24 ? 2 : 1));
+zenFontDec.onclick = () => applyZenFont(zenFontSize - (zenFontSize > 24 ? 2 : 1));
+zenFontInc.onclick = () => applyZenFont(zenFontSize + (zenFontSize >= 24 ? 2 : 1));
+zenFontRange.oninput = () => applyZenFont(Number(zenFontRange.value));
+zenWidthRange.oninput = () => applyZenWidth(Number(zenWidthRange.value));
+zenGapDec.onclick = () => applyZenGap(zenGap - 0.1);
+zenGapInc.onclick = () => applyZenGap(zenGap + 0.1);
+zenLHDec.onclick = () => applyZenLH(zenLH - 0.1);
+zenLHInc.onclick = () => applyZenLH(zenLH + 0.1);
+zenFitBtn.onclick = fitZenFont;
+zenHideBtn.onclick = () => { zenOverlay.classList.add('zen-clean'); showToast('已隐藏工具栏 · 按 H 恢复 / ESC 退出', 2000); };
+zenBar.addEventListener('click', e => e.stopPropagation());
+
+function toggleZen(on) {
+  if (on && !encResultText) return;
+  zenOverlay.classList.toggle('hidden', !on);
+  if (on) {
+    zenOverlay.classList.remove('zen-clean');
+    zenText.textContent = encResultText;
+    applyZenFont(zenFontSize);
+    requestAnimationFrame(updatePromptUI);
+    showToast('点击左侧字数标签可复制 AI 提示词 · H 隐藏栏 · ESC 退出', 2400);
+  }
+}
+window.addEventListener('resize', () => {
+  if (!zenOverlay.classList.contains('hidden')) requestAnimationFrame(updatePromptUI);
+});
+zenOverlay.addEventListener('wheel', e => {
+  if (e.ctrlKey && !zenOverlay.classList.contains('hidden')) {
+    e.preventDefault();
+    applyZenFont(zenFontSize + (e.deltaY < 0 ? 1 : -1));
+  }
+}, { passive: false });
+zenExitBtn.onclick = () => toggleZen(false);
+encZen.onclick = () => toggleZen(true);
+encZenInline.onclick = () => toggleZen(true);
+
+// === 解码 UI ===
+const decInput = document.getElementById('decInput'), decOutput = document.getElementById('decOutput');
+const decFile = document.getElementById('decFile'), decForceEcc = document.getElementById('decForceEcc');
+const decStatus = document.getElementById('decStatus'), decDl = document.getElementById('decDl'), decCopyBtn = document.getElementById('decCopyBtn');
+const decPreviewEmpty = document.getElementById('decPreviewEmpty'), decPreviewMeta = document.getElementById('decPreviewMeta'), decInFoot = document.getElementById('decInFoot');
+let decTimer = null, decRunSeq = 0, decDlUrl = null, decDecodedText = '', lastParsedIssues = null;
+
+function resetDecResult(msg = '等待汉字编码文本（支持粘贴 / 拖拽 / 上传）', cls = 'pill') {
+  decStatus.className = cls; decStatus.textContent = msg;
+  ['rState','rType','rName','rSize','rEcc','rComp','rFix'].forEach(id => {
+    const el = document.getElementById(id); el.textContent = '-'; el.style.color = '';
+  });
+  decOutput.classList.add('hidden'); decOutput.value = '';
+  decPreviewEmpty.classList.remove('hidden');
+  decPreviewEmpty.innerHTML = '解码成功后在此预览文本内容<br>若为文件或二进制内容，点击右上角「下载还原文件」';
+  decPreviewMeta.textContent = '-';
+  decDl.classList.add('hidden');
+  decCopyBtn.disabled = true;
+  decDecodedText = '';
+}
+
+function scheduleDecode() { clearTimeout(decTimer); decTimer = setTimeout(runDecode, 150); }
+
+async function runDecode() {
+  const seq = ++decRunSeq;
+  const raw = decInput.value;
+  const parsed = parseHanzi(raw);
+  lastParsedIssues = parsed;
+  const validCnt = parsed.bytes.length - parsed.unknown - parsed.aliasFixed;
+  const parts = [`检测到 <b>${validCnt.toLocaleString()}</b> 个有效汉字`];
+  if (parsed.aliasFixed > 0) parts.push(`<button type="button" class="link-stat teal" onclick="openIssueModal('alias')" title="点击查看形近归一明细">${parsed.aliasFixed} 字形近归一</button>`);
+  if (parsed.unknown > 0) parts.push(`<button type="button" class="link-stat amber" onclick="openIssueModal('unknown')" title="点击查看字典外占位明细">${parsed.unknown} 字字典外占位</button>`);
+  decInFoot.innerHTML = parts.join(' · ');
+  if (!parsed.bytes.length) { resetDecResult(); return; }
+
+  const res = await autoDecode(raw, decForceEcc.value);
+  if (seq !== decRunSeq) return;
+
+  if (!res.ok) {
+    resetDecResult(`解码失败：${res.reason}`, 'pill err');
+    document.getElementById('rState').textContent = '失败';
+    document.getElementById('rState').style.color = 'var(--danger)';
+    decPreviewEmpty.textContent = `无法还原：${res.reason}`;
+    return;
+  }
+
+  const fname = res.isFile ? res.fileName : 'decoded.txt';
+  if (decDlUrl) URL.revokeObjectURL(decDlUrl);
+  decDlUrl = URL.createObjectURL(new Blob([res.dataBytes]));
+  decDl.href = decDlUrl; decDl.download = fname; decDl.classList.remove('hidden');
+
+  const eccLabel = ECC_META[res.ecc].label;
+  const hasFix = res.rsFixed > 0 || res.aliasFixed > 0;
+  decStatus.className = hasFix ? 'pill warn' : 'pill ok';
+  decStatus.textContent = `解码成功 · ${eccLabel}${res.aliasFixed > 0 ? ` · 形近归一 ${res.aliasFixed}` : ''}${res.rsFixed > 0 ? ` · RS 修复 ${res.rsFixed}` : ''}`;
+
+  document.getElementById('rState').textContent = '成功（CRC32 通过）';
+  document.getElementById('rState').style.color = 'var(--green)';
+  document.getElementById('rType').textContent = res.isFile ? '文件' : '纯文本';
+  document.getElementById('rName').textContent = res.isFile ? res.fileName : '-';
+  document.getElementById('rSize').textContent = `${fmtBytes(res.dataBytes.length)} (${res.dataBytes.length.toLocaleString()} B)`;
+  document.getElementById('rEcc').textContent = res.rsSpec ? `${eccLabel} (${res.rsSpec})` : eccLabel;
+  document.getElementById('rComp').textContent = res.compressed ? `已压缩 (${fmtBytes(res.payloadLen)})` : '未压缩';
+  const rFix = document.getElementById('rFix');
+  const aliasNote = res.aliasFixed > 0
+    ? `形近归一 ${res.aliasFixed} 字（${[...res.aliasHits.entries()].slice(0, 6).map(([k, n]) => n > 1 ? `${k}×${n}` : k).join(' ')}）`
+    : '';
+  if (res.ecc === 'none') {
+    rFix.textContent = aliasNote || '未启用 RS（仅检错）';
+    rFix.style.color = aliasNote ? 'var(--amber)' : 'var(--text-3)';
+  } else if (res.rsFixed > 0 || aliasNote) {
+    const msgs = [];
+    if (aliasNote) msgs.push(aliasNote);
+    if (res.rsFixed > 0) msgs.push(`RS 修复 ${res.rsFixed} 字${res.unknown > 0 ? `（含 ${res.unknown} 字典外字）` : ''}`);
+    rFix.textContent = msgs.join(' · ');
+    rFix.style.color = 'var(--amber)';
+  } else {
+    rFix.textContent = '0 误码';
+    rFix.style.color = 'var(--green)';
+  }
+
+  if (!res.isFile || isProbablyUtf8Text(res.dataBytes)) {
+    decDecodedText = new TextDecoder().decode(res.dataBytes);
+    decOutput.value = decDecodedText;
+    decOutput.classList.remove('hidden');
+    decPreviewEmpty.classList.add('hidden');
+    decPreviewMeta.textContent = `${decDecodedText.length.toLocaleString()} 字符 (UTF-8)`;
+    decCopyBtn.disabled = false;
+  } else {
+    decDecodedText = '';
+    decOutput.classList.add('hidden');
+    decPreviewEmpty.classList.remove('hidden');
+    decPreviewEmpty.innerHTML = `二进制文件：<b>${res.fileName}</b> (${fmtBytes(res.dataBytes.length)})<br>请点击右上角「下载还原文件」保存`;
+    decPreviewMeta.textContent = '二进制文件';
+    decCopyBtn.disabled = true;
+  }
+}
+
+document.getElementById('decPick').onclick = () => decFile.click();
+decFile.onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => { decInput.value = reader.result; runDecode(); };
+  reader.readAsText(f, 'utf-8');
+  e.target.value = '';
+};
+document.getElementById('decPasteBtn').onclick = async () => {
+  try {
+    const txt = await navigator.clipboard.readText();
+    if (txt) { decInput.value = txt; runDecode(); showToast('已粘贴并解码'); }
+    else showToast('剪贴板中没有文本');
+  } catch { decInput.focus(); showToast('请直接在输入框中按 Ctrl+V 粘贴'); }
+};
+document.getElementById('decClear').onclick = () => { decInput.value = ''; decInFoot.innerHTML = '检测到 <b>0</b> 个有效汉字'; resetDecResult(); };
+decCopyBtn.onclick = async () => { if (decDecodedText) showToast(await copyTextSafe(decDecodedText) ? '已复制还原文本' : '复制失败，请手动全选复制'); };
+decInput.addEventListener('input', scheduleDecode);
+decForceEcc.onchange = runDecode;
+
+// === 拖拽与粘贴文件支持 ===
+function bindDrop(el, onFile) {
+  el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('drag'); });
+  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('drag'); });
+  el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('drag'); if (e.dataTransfer.files && e.dataTransfer.files[0]) onFile(e.dataTransfer.files[0]); });
+}
+bindDrop(document.getElementById('encInPane'), setEncFile);
+bindDrop(document.getElementById('decInPane'), f => {
+  const reader = new FileReader();
+  reader.onload = () => { decInput.value = reader.result; runDecode(); };
+  reader.readAsText(f, 'utf-8');
+});
+
+document.addEventListener('paste', e => {
+  const files = e.clipboardData && e.clipboardData.files;
+  if (files && files.length > 0) {
+    e.preventDefault();
+    if (viewDec.classList.contains('active')) {
+      const reader = new FileReader();
+      reader.onload = () => { decInput.value = reader.result; runDecode(); };
+      reader.readAsText(files[0], 'utf-8');
+    } else {
+      setEncFile(files[0]);
+      showToast(`已粘贴文件：${files[0].name}`);
+    }
+  }
+});
+
+// === 256 汉字字典弹窗 ===
+const dictModal = document.getElementById('dictModal');
+const dictGrid = document.getElementById('dictGrid');
+const dictRawText = document.getElementById('dictRawText');
+let dictRendered = false;
+
+function openDictModal() {
+  if (!dictRendered) {
+    dictRawText.textContent = HANZI_DICT;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < HANZI_DICT.length; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'dict-cell';
+      cell.title = `十进制 ${i} / 十六进制 0x${i.toString(16).toUpperCase().padStart(2, '0')}`;
+      cell.innerHTML = `<b>${HANZI_DICT[i]}</b><span>${i}</span>`;
+      frag.appendChild(cell);
+    }
+    dictGrid.appendChild(frag);
+    dictRendered = true;
+  }
+  dictModal.classList.remove('hidden');
+}
+function closeDictModal() { dictModal.classList.add('hidden'); }
+
+// === 异常字符明细弹窗（字典外占位 & 形近归一） ===
+const issueModal = document.getElementById('issueModal');
+const issueModalBody = document.getElementById('issueModalBody');
+const issueModalSub = document.getElementById('issueModalSub');
+let lastIssueCopyText = '';
+
+function escHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function openIssueModal() {
+  const p = lastParsedIssues;
+  if (!p || (!p.unknownList.length && !p.aliasList.length)) {
+    showToast('当前没有字典外或形近归一字符');
+    return;
+  }
+  issueModalSub.textContent = `字典外占位 ${p.unknownList.length} 字 · 形近归一 ${p.aliasList.length} 字`;
+  const sections = [];
+  const copyLines = [];
+  if (p.unknownList.length) {
+    const rows = p.unknownList.map(it =>
+      `<tr><td class="hz" style="color:var(--amber)">${escHtml(it.ch)}</td><td class="mono">第 ${it.line} 行 第 ${it.col} 列</td><td class="ctx">${escHtml(it.pre)}<mark>${escHtml(it.ch)}</mark>${escHtml(it.post)}</td></tr>`
+    ).join('');
+    sections.push(`<div class="issue-sec"><div class="issue-sec-title" style="color:var(--amber)">字典外占位（${p.unknownList.length} 字）</div><table class="issue-table"><thead><tr><th>字符</th><th>位置</th><th>上下文</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+    copyLines.push(`[字典外占位 ${p.unknownList.length} 字]`);
+    p.unknownList.forEach(it => copyLines.push(`  ${it.ch}  第${it.line}行第${it.col}列  ${it.pre}【${it.ch}】${it.post}`));
+  }
+  if (p.aliasList.length) {
+    const rows = p.aliasList.map(it =>
+      `<tr><td class="hz" style="color:var(--accent)">${escHtml(it.ch)} → ${escHtml(it.target)}</td><td class="mono">第 ${it.line} 行 第 ${it.col} 列</td><td class="ctx">${escHtml(it.pre)}<mark>${escHtml(it.ch)}</mark>${escHtml(it.post)}</td></tr>`
+    ).join('');
+    sections.push(`<div class="issue-sec"><div class="issue-sec-title" style="color:var(--accent)">形近归一（${p.aliasList.length} 字）</div><table class="issue-table"><thead><tr><th>替换</th><th>位置</th><th>上下文</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+    copyLines.push(`[形近归一 ${p.aliasList.length} 字]`);
+    p.aliasList.forEach(it => copyLines.push(`  ${it.ch}→${it.target}  第${it.line}行第${it.col}列  ${it.pre}【${it.ch}】${it.post}`));
+  }
+  issueModalBody.innerHTML = sections.join('');
+  lastIssueCopyText = copyLines.join('\n');
+  issueModal.classList.remove('hidden');
+}
+function closeIssueModal() { issueModal.classList.add('hidden'); }
+document.getElementById('issueCloseBtn').onclick = closeIssueModal;
+issueModal.addEventListener('click', e => { if (e.target === issueModal) closeIssueModal(); });
+document.getElementById('issueCopyBtn').onclick = async () => {
+  if (!lastIssueCopyText) return;
+  showToast(await copyTextSafe(lastIssueCopyText) ? '已复制异常字符明细' : '复制失败');
+};
+
+document.getElementById('brandDictBtn').onclick = openDictModal;
+document.getElementById('dictCloseBtn').onclick = closeDictModal;
+dictModal.addEventListener('click', e => { if (e.target === dictModal) closeDictModal(); });
+document.getElementById('dictCopyRawBtn').onclick = async () => {
+  showToast(await copyTextSafe(HANZI_DICT) ? '已复制 256 个汉字字典' : '复制失败，请手动全选复制');
+};
+document.getElementById('dictCopyMapBtn').onclick = async () => {
+  const mapTxt = [...HANZI_DICT].map((ch, i) => `${String(i).padStart(3, '0')}:${ch}`).join(' ');
+  showToast(await copyTextSafe(mapTxt) ? '已复制带编号 256 字表' : '复制失败，请手动复制');
+};
+
+document.addEventListener('keydown', e => {
+  const tag = (e.target && e.target.tagName) || '';
+  const editing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
+  if (!issueModal.classList.contains('hidden')) {
+    if (e.key === 'Escape') closeIssueModal();
+    return;
+  }
+  if (!dictModal.classList.contains('hidden')) {
+    if (e.key === 'Escape') closeDictModal();
+    return;
+  }
+  const inZen = !zenOverlay.classList.contains('hidden');
+  if (inZen) {
+    if (e.key === 'Escape' || e.key === 'f' || e.key === 'F') { toggleZen(false); return; }
+    if (e.key === 'h' || e.key === 'H') {
+      if (zenOverlay.classList.toggle('zen-clean')) showToast('已隐藏工具栏 · 按 H 恢复', 1600);
+      return;
+    }
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); applyZenFont(zenFontSize + 1); return; }
+    if (e.key === '-' || e.key === '_') { e.preventDefault(); applyZenFont(zenFontSize - 1); return; }
+    return;
+  }
+  if ((e.key === 'f' || e.key === 'F') && !editing && viewEnc.classList.contains('active') && encResultText) toggleZen(true);
+});
+</script>
+</body>
+</html>
