@@ -133,6 +133,11 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
         <option value="2" selected>2× (18×22px)</option>
         <option value="3">3× (27×33px)</option>
       </select>
+      <select id="encHeader" title="元信息头样式（标准条码抗极端模糊最稳；纯净文本头去掉黑白条码与分隔线）">
+        <option value="bar" selected>头样式: 条码 (稳)</option>
+        <option value="text">头样式: 纯文本 (隐蔽)</option>
+      </select>
+      <label class="chk" title="关闭后不画顶部 0123...Z 校准行，改为内置字模+二次自校准（省 1~2 行、无字母表特征）"><input type="checkbox" id="encCal" checked>校准行</label>
       <label class="chk" title="仅当 deflate-raw 压缩后更小时才启用"><input type="checkbox" id="encComp" checked>压缩</label>
       <button type="button" class="btn" id="encCopyTxt" disabled>复制文本</button>
       <button type="button" class="btn" id="encSavePng" disabled>下载 PNG</button>
@@ -252,14 +257,16 @@ const ECC_META = {
   light:  { id: 'light',  label: '轻度纠错', flag: ECC_FLAGS.light },
   medium: { id: 'medium', label: '中度纠错', flag: ECC_FLAGS.medium },
 };
-const META_MAGIC = 0x2b;    // 32 字 Base32（向下兼容）
-const META_MAGIC_64 = 0x2c; // 64 字高辨识（含小写+符号）
+const META_MAGIC = 0x2b;       // 32 字 Base32 + 校准行（向下兼容）
+const META_MAGIC_64 = 0x2c;    // 64 字 + 校准行（向下兼容）
+const META_MAGIC_NC = 0x2d;    // 32 字 Base32 + 无校准行
+const META_MAGIC_64_NC = 0x2e; // 64 字 + 无校准行
 const FLAG_B64 = 0x10;
 const B32_ALPHA = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const B64_ALPHA = '0123456789ABCDEFGHJKMNPQRSTVWXYZ=(+^e)%t\\*q$f&#~pm!/@[]byd<>aurn';
 const CHARSETS = {
-  b32: { id: 'b32', label: '32字 Base32', alpha: B32_ALPHA, bits: 5, metaMagic: META_MAGIC },
-  b64: { id: 'b64', label: '64字 (含小写+符号)', alpha: B64_ALPHA, bits: 6, metaMagic: META_MAGIC_64 },
+  b32: { id: 'b32', label: '32字 Base32', alpha: B32_ALPHA, bits: 5, hdrLen: 10, metaMagic: META_MAGIC, metaMagicNc: META_MAGIC_NC },
+  b64: { id: 'b64', label: '64字 (含小写+符号)', alpha: B64_ALPHA, bits: 6, hdrLen: 8, metaMagic: META_MAGIC_64, metaMagicNc: META_MAGIC_64_NC },
 };
 const CW = 9, CH = 11;
 
@@ -506,8 +513,9 @@ function buildFrame(payload, { compressed, isFile, ecc, charset = 'b32' }) {
   return frame;
 }
 
-function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32') {
-  const magic = charset === 'b64' ? META_MAGIC_64 : META_MAGIC;
+function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32', useCal = true) {
+  const cs = CHARSETS[charset] || CHARSETS.b32;
+  const magic = useCal ? cs.metaMagic : cs.metaMagicNc;
   const b = new Uint8Array(5);
   b[0] = (magic << 2) | ((cols >> 6) & 0x03);
   b[1] = ((cols & 0x3f) << 2) | ((dataRows >> 6) & 0x03);
@@ -519,21 +527,48 @@ function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32') {
   for (let i = 0; i < 8; i++) bits[40 + i] = (c >> (7 - i)) & 1;
   return bits;
 }
-function parseMetaBits(bits) {
+function metaBitsToSymbols(bits, symBits) {
+  const len = Math.ceil(bits.length / symBits), out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    let v = 0;
+    for (let k = 0; k < symBits; k++) {
+      const bi = i * symBits + k;
+      v = (v << 1) | (bi < bits.length ? bits[bi] : 0);
+    }
+    out[i] = v;
+  }
+  return out;
+}
+function symbolsToMetaBits(syms, symBits) {
+  const bits = new Uint8Array(48);
+  for (let i = 0; i < syms.length; i++) {
+    const v = syms[i];
+    for (let k = 0; k < symBits; k++) {
+      const bi = i * symBits + k;
+      if (bi < 48) bits[bi] = (v >> (symBits - 1 - k)) & 1;
+    }
+  }
+  return bits;
+}
+function parseMetaBits(bits, hdrLen = 0) {
   const b = new Uint8Array(5);
   for (let i = 0; i < 40; i++) if (bits[i]) b[i >> 3] |= 1 << (7 - (i & 7));
   let expectedCrc = 0;
   for (let i = 0; i < 8; i++) if (bits[40 + i]) expectedCrc |= 1 << (7 - i);
   if (crc8(b) !== expectedCrc) return null;
   const magic = b[0] >> 2;
-  const mode = magic === META_MAGIC ? 'b32' : magic === META_MAGIC_64 ? 'b64' : null;
-  if (!mode) return null;
+  let mode = null, cal = true;
+  if (magic === META_MAGIC) { mode = 'b32'; cal = true; }
+  else if (magic === META_MAGIC_64) { mode = 'b64'; cal = true; }
+  else if (magic === META_MAGIC_NC) { mode = 'b32'; cal = false; }
+  else if (magic === META_MAGIC_64_NC) { mode = 'b64'; cal = false; }
+  else return null;
   const cols = ((b[0] & 0x03) << 6) | (b[1] >> 2);
   const dataRows = ((b[1] & 0x03) << 6) | (b[2] >> 2);
   const wireSymLen = ((b[2] & 0x03) << 14) | (b[3] << 6) | (b[4] >> 2);
   const eccId = b[4] & 0x03;
-  if (cols < 32 || dataRows < 1 || eccId > 2 || wireSymLen < 1 || wireSymLen > cols * dataRows) return null;
-  return { mode, cols, dataRows, wireSymLen, ecc: ECC_BY_ID[eccId] };
+  if (cols < 32 || dataRows < 1 || eccId > 2 || wireSymLen < 1 || wireSymLen + hdrLen > cols * dataRows) return null;
+  return { mode, cal, cols, dataRows, wireSymLen, ecc: ECC_BY_ID[eccId] };
 }
 
 function getTargetViewport() {
@@ -554,19 +589,24 @@ function getTargetViewport() {
   return { w, h };
 }
 
-function pickCols(wireSymLen, colsCfg, scale, charset = 'b32') {
+function pickCols(wireSymLen, colsCfg, scale, charset = 'b32', headerStyle = 'bar', useCal = true) {
   if (colsCfg !== 'auto' && colsCfg) return Math.max(32, Math.min(255, Math.floor(Number(colsCfg) || 64)));
   const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
-  const alphaLen = CHARSETS[charset] ? CHARSETS[charset].alpha.length : 32;
+  const cs = CHARSETS[charset] || CHARSETS.b32;
+  const alphaLen = cs.alpha.length;
+  const hdrLen = headerStyle === 'text' ? cs.hdrLen : 0;
+  const padX = headerStyle === 'text' ? 12 * s : 14 * s;
+  const padY = headerStyle === 'text' ? 12 * s : 14 * s + 4;
   const vp = getTargetViewport();
-  const minCols = Math.max(32, Math.ceil(wireSymLen / 255));
-  let fitCols = Math.floor((vp.w - 14 * s) / (CW * s));
+  const totalLen = wireSymLen + hdrLen;
+  const minCols = Math.max(32, Math.ceil(totalLen / 255));
+  let fitCols = Math.floor((vp.w - padX) / (CW * s));
   if (fitCols >= 32) {
     const cEst = Math.min(255, fitCols);
-    const calRows = Math.ceil(alphaLen / cEst);
-    const estRows = calRows + Math.ceil(wireSymLen / cEst);
-    if (estRows * CH * s + 27 * s > vp.h) {
-      fitCols = Math.floor((vp.w - 18 - 14 * s) / (CW * s));
+    const calRows = useCal ? Math.ceil(alphaLen / cEst) : 0;
+    const estRows = calRows + Math.ceil(totalLen / cEst);
+    if (estRows * CH * s + padY > vp.h) {
+      fitCols = Math.floor((vp.w - 18 - padX) / (CW * s));
     }
   }
   const maxFit = Math.max(32, Math.min(255, fitCols));
@@ -574,36 +614,41 @@ function pickCols(wireSymLen, colsCfg, scale, charset = 'b32') {
 }
 
 // === Canvas 绘制 ===
-function renderMatrixToCanvas(canvas, syms, cols, dataRows, ecc, scale, charset = 'b32') {
+function renderMatrixToCanvas(canvas, syms, cols, dataRows, ecc, scale, charset = 'b32', headerStyle = 'bar', useCal = true) {
   const cs = CHARSETS[charset] || CHARSETS.b32;
   const alpha = cs.alpha, alphaLen = alpha.length;
-  const calRows = Math.ceil(alphaLen / cols);
+  const isTextHdr = headerStyle === 'text';
+  const calRows = useCal ? Math.ceil(alphaLen / cols) : 0;
   const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
-  const Q = 4 * s, B = 3 * s, metaH = 10 * s;
+  const Q = 4 * s, B = isTextHdr ? 2 * s : 3 * s, metaH = isTextHdr ? 0 : 2, sepH = isTextHdr ? 0 : 2;
   const innerW = cols * CW * s, totalRows = calRows + dataRows, gridH = totalRows * CH * s;
-  const pw = Q + B + innerW + B + Q, ph = Q + B + metaH + B + gridH + B + Q;
+  const pw = Q + B + innerW + B + Q;
+  const ph = Q + B + metaH + sepH + gridH + B + Q;
   canvas.width = pw; canvas.height = ph;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, pw, ph);
   ctx.fillStyle = '#000';
-  const bx = Q, by = Q, bw = B + innerW + B, bh = B + metaH + B + gridH + B;
+  const bx = Q, by = Q, bw = B + innerW + B, bh = ph - Q * 2;
   ctx.fillRect(bx, by, bw, B);
   ctx.fillRect(bx, by + bh - B, bw, B);
   ctx.fillRect(bx, by, B, bh);
   ctx.fillRect(bx + bw - B, by, B, bh);
 
   const ix0 = bx + B, iy0 = by + B;
-  const metaBits = buildMetaBits(cols, dataRows, syms.length, ecc, cs.id);
-  for (let i = 0; i < 48; i++) {
-    if (metaBits[i]) {
-      const sx = ix0 + Math.round(((i + 1) * innerW) / 50);
-      const ex = ix0 + Math.round(((i + 2) * innerW) / 50);
-      ctx.fillRect(sx, iy0, ex - sx, metaH);
+  const metaBits = buildMetaBits(cols, dataRows, syms.length, ecc, cs.id, useCal);
+  let gridY0 = iy0;
+  if (!isTextHdr) {
+    for (let i = 0; i < 48; i++) {
+      if (metaBits[i]) {
+        const sx = ix0 + Math.round(((i + 1) * innerW) / 50);
+        const ex = ix0 + Math.round(((i + 2) * innerW) / 50);
+        ctx.fillRect(sx, iy0, ex - sx, metaH);
+      }
     }
+    const sepY = iy0 + metaH;
+    ctx.fillRect(ix0, sepY, innerW, sepH);
+    gridY0 = sepY + sepH;
   }
-  const sepY = iy0 + metaH;
-  ctx.fillRect(ix0, sepY, innerW, B);
-  const gridY0 = sepY + B;
   const drawGlyph = (sym, r, c) => {
     const g = FONT_7X9[alpha[sym]];
     const gx = ix0 + (c * CW + 1) * s, gy = gridY0 + (r * CH + 1) * s;
@@ -612,15 +657,21 @@ function renderMatrixToCanvas(canvas, syms, cols, dataRows, ecc, scale, charset 
       for (let px = 0; px < 7; px++) if (rs[px] === '#') ctx.fillRect(gx + px * s, gy + py * s, s, s);
     }
   };
-  let calCopies = 1;
-  if (cols >= alphaLen) {
-    calCopies = Math.floor(cols / alphaLen);
-    for (let copy = 0; copy < calCopies; copy++) for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, 0, copy * alphaLen + sym);
-  } else {
-    for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, Math.floor(sym / cols), sym % cols);
+  let calCopies = 0;
+  if (useCal) {
+    if (cols >= alphaLen) {
+      calCopies = Math.floor(cols / alphaLen);
+      for (let copy = 0; copy < calCopies; copy++) for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, 0, copy * alphaLen + sym);
+    } else {
+      calCopies = 1;
+      for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, Math.floor(sym / cols), sym % cols);
+    }
   }
-  for (let k = 0; k < syms.length; k++) drawGlyph(syms[k], calRows + Math.floor(k / cols), k % cols);
-  return { pw, ph, calCopies, calRows };
+  const hdrSyms = isTextHdr ? metaBitsToSymbols(metaBits, cs.bits) : new Uint8Array(0);
+  const stream = isTextHdr ? new Uint8Array(hdrSyms.length + syms.length) : syms;
+  if (isTextHdr) { stream.set(hdrSyms, 0); stream.set(syms, hdrSyms.length); }
+  for (let k = 0; k < stream.length; k++) drawGlyph(stream[k], calRows + Math.floor(k / cols), k % cols);
+  return { pw, ph, calCopies, calRows, hdrLen: hdrSyms.length, stream };
 }
 
 // === 纯前端截图定位 + 模板匹配解码 ===
@@ -724,27 +775,28 @@ function findMetaSeparator(gray, w, h, r) {
     return t > 0 ? d / t : 0;
   };
   let sepTop = -1, sepBot = -1;
-  for (let y = Math.floor(iy0) + 2; y <= maxY; y++) {
+  for (let y = Math.floor(iy0) + 1; y <= maxY; y++) {
     if (rowDarkRatio(y) >= 0.78) { sepTop = y; break; }
   }
   if (sepTop < 0) return null;
   sepBot = sepTop;
   while (sepBot < maxY + 12 && rowDarkRatio(sepBot) >= 0.78) sepBot++;
-  if (sepTop - iy0 < 3 || iy1 - sepBot < 16) return null;
+  if (sepTop - iy0 < 1 || iy1 - sepBot < 16) return null;
   return { sepTop, sepBot };
 }
 
 function readMetaFromRect(gray, w, h, r, sep) {
   const { ix0, iy0, ix1 } = r;
   const innerW = ix1 - ix0;
-  const my0 = iy0 + (sep.sepTop - iy0) * 0.25;
-  const my1 = iy0 + (sep.sepTop - iy0) * 0.75;
+  const metaSpan = sep.sepTop - iy0;
+  const ySamples = metaSpan <= 4
+    ? [(iy0 + sep.sepTop - 1) / 2]
+    : [iy0 + metaSpan * 0.35, iy0 + metaSpan * 0.5, iy0 + metaSpan * 0.65];
   const segAvg = segIdx => {
     const sx = ix0 + ((segIdx + 0.28) * innerW) / 50;
     const ex = ix0 + ((segIdx + 0.72) * innerW) / 50;
     let sum = 0, cnt = 0;
-    for (let sy = 0; sy < 3; sy++) {
-      const y = my0 + ((sy + 0.5) / 3) * (my1 - my0);
+    for (const y of ySamples) {
       for (let sxi = 0; sxi < 3; sxi++) {
         const x = sx + ((sxi + 0.5) / 3) * (ex - sx);
         sum += sampleBilinear(gray, w, h, x, y);
@@ -785,36 +837,142 @@ function extractCellVec(gray, w, h, x0, y0, cw, ch, dx = 0, dy = 0) {
   return v;
 }
 
-function decodeImageData(rgba, w, h) {
-  const t0 = performance.now();
-  const gray = computeGray(rgba, w, h);
-  const rects = findOuterBlackRects(gray, w, h);
-  if (!rects.length) return { ok: false, reason: '未检测到外黑框（请确保截图中包含完整黑框与白色外边）', timeMs: performance.now() - t0 };
+// 内置标准 FONT_7X9 零均值单位化模板（用于无校准行 / 纯文本头读取元信息）
+const BUILTIN_TEMPLATES = {};
+function getBuiltinTemplates(mode) {
+  if (BUILTIN_TEMPLATES[mode]) return BUILTIN_TEMPLATES[mode];
+  const alpha = CHARSETS[mode].alpha;
+  const tps = [];
+  for (let s = 0; s < alpha.length; s++) {
+    const g = FONT_7X9[alpha[s]], v = new Float32Array(TLEN);
+    let mean = 0;
+    for (let py = 0; py < 9; py++) {
+      const rs = g[py];
+      for (let px = 0; px < 7; px++) {
+        const ink = rs[px] === '#' ? 255 : 0;
+        v[(py + 1) * TW + (px + 1)] = ink;
+        mean += ink;
+      }
+    }
+    mean /= TLEN;
+    let norm = 0;
+    for (let i = 0; i < TLEN; i++) { const d = v[i] - mean; v[i] = d; norm += d * d; }
+    norm = Math.sqrt(norm);
+    if (norm > 1e-6) for (let i = 0; i < TLEN; i++) v[i] /= norm;
+    tps.push(v);
+  }
+  return (BUILTIN_TEMPLATES[mode] = tps);
+}
 
+// 纯文本头模式：利用字符间 1px 白缝周期投影自动反推 (cols, totalRows)
+function detectTextGrid(gray, w, h, r) {
+  const gw = r.ix1 - r.ix0, gh = r.iy1 - r.iy0;
+  const xStart = Math.floor(r.ix0) + 1, xEnd = Math.ceil(r.ix1) - 1;
+  const yStart = Math.floor(r.iy0) + 1, yEnd = Math.ceil(r.iy1) - 1;
+  if (xEnd - xStart < 100 || yEnd - yStart < 20) return [];
+
+  const stepY = Math.max(1, Math.floor((yEnd - yStart) / 160));
+  const colInk = new Float32Array(w); let yCnt = 0;
+  for (let y = yStart; y < yEnd; y += stepY) {
+    const off = y * w;
+    for (let x = xStart; x < xEnd; x++) colInk[x] += 255 - gray[off + x];
+    yCnt++;
+  }
+  for (let x = xStart; x < xEnd; x++) colInk[x] /= yCnt;
+
+  const stepX = Math.max(1, Math.floor((xEnd - xStart) / 200));
+  const rowInk = new Float32Array(h); let xCnt = 0;
+  for (let x = xStart; x < xEnd; x += stepX) {
+    for (let y = yStart; y < yEnd; y++) rowInk[y] += 255 - gray[y * w + x];
+    xCnt++;
+  }
+  for (let y = yStart; y < yEnd; y++) rowInk[y] /= xCnt;
+
+  const sample1D = (arr, pos) => {
+    const i0 = Math.max(0, Math.min(arr.length - 1, Math.floor(pos)));
+    const f = Math.max(0, Math.min(1, pos - i0));
+    return arr[i0] * (1 - f) + arr[Math.min(arr.length - 1, i0 + 1)] * f;
+  };
+
+  const cands = [];
+  for (let cols = 32; cols <= 255; cols++) {
+    const cw = gw / cols;
+    if (cw < 4) break;
+    const rows = Math.round(gh / ((cw * CH) / CW));
+    if (rows < 1 || rows > 257) continue;
+    const ch = gh / rows;
+    const ratioErr = Math.abs(ch / cw - CH / CW);
+    if (ratioErr > 0.08) continue;
+
+    let vg = 0, vc = 0, vm = 0;
+    for (let i = 1; i < cols; i++) { vg += sample1D(colInk, r.ix0 + i * cw); vc++; }
+    for (let i = 0; i < cols; i++) vm += sample1D(colInk, r.ix0 + (i + 0.5) * cw);
+    const vGutter = vc ? vg / vc : 255, vMid = vm / cols;
+
+    let hg = 0, hc = 0, hm = 0;
+    for (let j = 1; j < rows; j++) { hg += sample1D(rowInk, r.iy0 + j * ch); hc++; }
+    for (let j = 0; j < rows; j++) hm += sample1D(rowInk, r.iy0 + (j + 0.5) * ch);
+    const hGutter = hc ? hg / hc : 255, hMid = hm / rows;
+
+    // 缝隙越白 + 格心越黑 + 宽高比越接近 11/9 得分越高
+    const score = (vMid - vGutter) + (hMid - hGutter) - (vGutter + hGutter) * 0.6 - ratioErr * 200;
+    cands.push({ cols, rows, cellW: cw, cellH: ch, score });
+  }
+  cands.sort((a, b) => b.score - a.score);
+  return cands.slice(0, 8);
+}
+
+function matchCell(gray, w, h, cx, cy, cellW, cellH, templates, microShifts) {
+  const vec = extractCellVec(gray, w, h, cx, cy, cellW, cellH);
+  const n = templates.length;
+  let bestSym = 0, bestScore = -1;
+  for (let s = 0; s < n; s++) {
+    const tp = templates[s]; let dot = 0;
+    for (let i = 0; i < TLEN; i++) dot += vec[i] * tp[i];
+    if (dot > bestScore) { bestScore = dot; bestSym = s; }
+  }
+  if (bestScore < 0.88 && microShifts) {
+    for (const [dx, dy] of microShifts) {
+      const v2 = extractCellVec(gray, w, h, cx, cy, cellW, cellH, dx, dy);
+      for (let s = 0; s < n; s++) {
+        const tp = templates[s]; let dot = 0;
+        for (let i = 0; i < TLEN; i++) dot += v2[i] * tp[i];
+        if (dot > bestScore) { bestScore = dot; bestSym = s; }
+      }
+    }
+  }
+  return { sym: bestSym, score: bestScore };
+}
+
+function normalizeVec(acc) {
+  let mean = 0; for (let i = 0; i < TLEN; i++) mean += acc[i]; mean /= TLEN;
+  let norm = 0; for (let i = 0; i < TLEN; i++) { acc[i] -= mean; norm += acc[i] * acc[i]; }
+  norm = Math.sqrt(norm);
+  if (norm > 1e-6) for (let i = 0; i < TLEN; i++) acc[i] /= norm;
+  return acc;
+}
+
+function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0) {
+  const { mode, cal, cols, dataRows, wireSymLen, ecc } = meta;
+  const cs = CHARSETS[mode] || CHARSETS.b32;
+  const alphaLen = cs.alpha.length;
+  const hdrLen = headerStyle === 'text' ? cs.hdrLen : 0;
+  const calRows = cal ? Math.ceil(alphaLen / cols) : 0;
+  const totalRows = calRows + dataRows;
+  const gridW = r.ix1 - r.ix0, gridH = r.iy1 - gridTop;
+  const cellW = gridW / cols, cellH = gridH / totalRows;
+  const shiftStep = Math.max(0.35, Math.min(1.0, cellW / 24));
+  const microShifts = [[-shiftStep,0],[shiftStep,0],[0,-shiftStep],[0,shiftStep],[-shiftStep,-shiftStep],[shiftStep,shiftStep],[-shiftStep,shiftStep],[shiftStep,-shiftStep]];
+  const rs = ecc !== 'none' ? RS_MODES[cs.id][ecc] : null;
+  const nudges = [[0, 0], [-0.35, 0], [0.35, 0], [0, -0.35], [0, 0.35]];
   let bestFail = null;
-  for (const r of rects.slice(0, 6)) {
-    const sep = findMetaSeparator(gray, w, h, r);
-    if (!sep) continue;
-    const meta = readMetaFromRect(gray, w, h, r, sep);
-    if (!meta) continue;
 
-    const { mode, cols, dataRows, wireSymLen, ecc } = meta;
-    const cs = CHARSETS[mode] || CHARSETS.b32;
-    const alphaLen = cs.alpha.length;
-    const calRows = Math.ceil(alphaLen / cols);
-    const totalRows = calRows + dataRows;
-    const gridW = r.ix1 - r.ix0;
-    const gridH = r.iy1 - sep.sepBot;
-    const cellW = gridW / cols;
-    const cellH = gridH / totalRows;
-
-    // 尝试网格整体 0 / ±0.35px 微调以抵御非整数倍缩放
-    const nudges = [[0, 0], [-0.35, 0], [0.35, 0], [0, -0.35], [0, 0.35]];
-    for (const [gxOff, gyOff] of nudges) {
-      const gx0 = r.ix0 + gxOff, gy0 = sep.sepBot + gyOff;
-      // 1. 提取校准行字模（32 或 64 字，cols >= alphaLen 时多副本求平均 + 零均值单位化 NCC 模板）
-      const calCopies = cols >= alphaLen ? Math.floor(cols / alphaLen) : 1;
-      const templates = [];
+  for (const [gxOff, gyOff] of nudges) {
+    const gx0 = r.ix0 + gxOff, gy0 = gridTop + gyOff;
+    let calCopies = 0, templates;
+    if (cal) {
+      calCopies = cols >= alphaLen ? Math.floor(cols / alphaLen) : 1;
+      templates = [];
       for (let sym = 0; sym < alphaLen; sym++) {
         const acc = new Float32Array(TLEN);
         for (let copy = 0; copy < calCopies; copy++) {
@@ -823,65 +981,41 @@ function decodeImageData(rgba, w, h) {
           const cv = extractCellVec(gray, w, h, gx0 + cc * cellW, gy0 + cr * cellH, cellW, cellH);
           for (let i = 0; i < TLEN; i++) acc[i] += cv[i];
         }
-        let mean = 0; for (let i = 0; i < TLEN; i++) mean += acc[i]; mean /= TLEN;
-        let norm = 0; for (let i = 0; i < TLEN; i++) { acc[i] -= mean; norm += acc[i] * acc[i]; }
-        norm = Math.sqrt(norm);
-        if (norm > 1e-6) for (let i = 0; i < TLEN; i++) acc[i] /= norm;
-        templates.push(acc);
+        templates.push(normalizeVec(acc));
       }
+    } else {
+      templates = getBuiltinTemplates(cs.id);
+    }
 
-      // 2. 逐格 NCC 模板匹配（低置信度格自动做 3×3 亚像素微移）
-      const syms = new Uint8Array(wireSymLen);
-      const shiftStep = Math.max(0.35, Math.min(1.0, cellW / 24));
-      const microShifts = [[-shiftStep,0],[shiftStep,0],[0,-shiftStep],[0,shiftStep],[-shiftStep,-shiftStep],[shiftStep,shiftStep],[-shiftStep,shiftStep],[shiftStep,-shiftStep]];
+    const matchAll = tps => {
+      const syms = new Uint8Array(wireSymLen), scores = new Float32Array(wireSymLen);
       let sumScore = 0, minScore = 1;
       for (let k = 0; k < wireSymLen; k++) {
-        const rr = calRows + Math.floor(k / cols), cc = k % cols;
-        const cx = gx0 + cc * cellW, cy = gy0 + rr * cellH;
-        const vec = extractCellVec(gray, w, h, cx, cy, cellW, cellH);
-        let bestSym = 0, bestScore = -1;
-        for (let s = 0; s < alphaLen; s++) {
-          const tp = templates[s]; let dot = 0;
-          for (let i = 0; i < TLEN; i++) dot += vec[i] * tp[i];
-          if (dot > bestScore) { bestScore = dot; bestSym = s; }
-        }
-        if (bestScore < 0.88) {
-          for (const [dx, dy] of microShifts) {
-            const v2 = extractCellVec(gray, w, h, cx, cy, cellW, cellH, dx, dy);
-            for (let s = 0; s < alphaLen; s++) {
-              const tp = templates[s]; let dot = 0;
-              for (let i = 0; i < TLEN; i++) dot += v2[i] * tp[i];
-              if (dot > bestScore) { bestScore = dot; bestSym = s; }
-            }
-          }
-        }
-        syms[k] = bestSym;
-        sumScore += bestScore;
-        if (bestScore < minScore) minScore = bestScore;
+        const pos = hdrLen + k;
+        const rr = calRows + Math.floor(pos / cols), cc = pos % cols;
+        const m = matchCell(gray, w, h, gx0 + cc * cellW, gy0 + rr * cellH, cellW, cellH, tps, microShifts);
+        syms[k] = m.sym; scores[k] = m.score;
+        sumScore += m.score; if (m.score < minScore) minScore = m.score;
       }
+      return { syms, scores, avgConf: sumScore / wireSymLen, minConf: minScore };
+    };
 
-      // 3. GF(32)/GF(64) RS 解码 + 帧头 + CRC32
-      const rs = ecc !== 'none' ? RS_MODES[cs.id][ecc] : null;
-      let dataSyms = syms, rsFixed = 0;
+    const verifySyms = (pass) => {
+      let dataSyms = pass.syms, rsFixed = 0;
       if (rs) {
-        const rd = rs.decodeInterleaved(syms);
-        if (!rd.ok) {
-          bestFail = { ok: false, rect: r, meta, avgConf: sumScore / wireSymLen, minConf: minScore, reason: `RS 纠错失败（${rd.badBlocks}/${rd.totalBlocks} 块超限）`, timeMs: performance.now() - t0 };
-          continue;
-        }
+        const rd = rs.decodeInterleaved(pass.syms);
+        if (!rd.ok) return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: `RS 纠错失败（${rd.badBlocks}/${rd.totalBlocks} 块超限）` };
         dataSyms = rd.data; rsFixed = rd.fixed;
       }
       const frame = symbolsToBytes(dataSyms, cs.bits);
       if (frame.length < HDR_SIZE || frame[0] !== MAGIC_0 || frame[1] !== MAGIC_1) {
-        bestFail = { ok: false, rect: r, meta, avgConf: sumScore / wireSymLen, minConf: minScore, reason: '帧头魔数不匹配', timeMs: performance.now() - t0 };
-        continue;
+        return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: '帧头魔数不匹配' };
       }
       const flags = frame[2];
       const hv = new DataView(frame.buffer, frame.byteOffset, HDR_SIZE);
       const origPayloadLen = hv.getUint32(3, false), expectedCrc = hv.getUint32(7, false);
       if (origPayloadLen !== frame.length - HDR_SIZE) {
-        bestFail = { ok: false, rect: r, meta, avgConf: sumScore / wireSymLen, minConf: minScore, reason: '载荷长度不匹配', timeMs: performance.now() - t0 };
-        continue;
+        return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: '载荷长度不匹配' };
       }
       const payload = frame.subarray(HDR_SIZE, HDR_SIZE + origPayloadLen);
       const crcBuf = new Uint8Array(HDR_SIZE + origPayloadLen);
@@ -889,19 +1023,93 @@ function decodeImageData(rgba, w, h) {
       crcBuf[7] = crcBuf[8] = crcBuf[9] = crcBuf[10] = 0;
       crcBuf.set(payload, HDR_SIZE);
       if (crc32(crcBuf) !== expectedCrc) {
-        bestFail = { ok: false, rect: r, meta, avgConf: sumScore / wireSymLen, minConf: minScore, reason: 'CRC32 校验失败', timeMs: performance.now() - t0 };
-        continue;
+        return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: 'CRC32 校验失败' };
       }
       return {
-        ok: true, rect: r, meta, cellW, cellH, calCopies,
+        ok: true, rect: r, meta: { ...meta, headerStyle }, cellW, cellH, calCopies,
         compressed: !!(flags & FLAG_COMP), isFile: !!(flags & FLAG_FILE),
         payload, rsFixed, rsSpec: rs ? rs.spec : '',
-        avgConf: sumScore / wireSymLen, minConf: minScore,
+        avgConf: pass.avgConf, minConf: pass.minConf,
         timeMs: performance.now() - t0,
       };
+    };
+
+    let p = matchAll(templates);
+    let v = verifySyms(p);
+    if (v.ok) return { res: v };
+
+    // 无校准行模式下自动启用二次自校准：用首轮高置信度正文格平均出适配当前截图的模板
+    if (!cal) {
+      const sums = Array.from({ length: alphaLen }, () => new Float32Array(TLEN));
+      const cnts = new Int32Array(alphaLen);
+      for (let k = 0; k < wireSymLen; k++) {
+        if (p.scores[k] < 0.85) continue;
+        const pos = hdrLen + k, rr = calRows + Math.floor(pos / cols), cc = pos % cols;
+        const cv = extractCellVec(gray, w, h, gx0 + cc * cellW, gy0 + rr * cellH, cellW, cellH);
+        const s = p.syms[k]; cnts[s]++;
+        for (let i = 0; i < TLEN; i++) sums[s][i] += cv[i];
+      }
+      const adapted = templates.map((tp, s) => cnts[s] > 0 ? normalizeVec(sums[s]) : tp);
+      p = matchAll(adapted);
+      v = verifySyms(p);
+      if (v.ok) return { res: v };
+    }
+
+    bestFail = { ok: false, rect: r, meta: { ...meta, headerStyle }, avgConf: v.avgConf, minConf: v.minConf, reason: v.reason, timeMs: performance.now() - t0 };
+  }
+  return { fail: bestFail };
+}
+
+function decodeImageData(rgba, w, h) {
+  const t0 = performance.now();
+  const gray = computeGray(rgba, w, h);
+  const rects = findOuterBlackRects(gray, w, h);
+  if (!rects.length) return { ok: false, reason: '未检测到外黑框（请确保截图中包含完整黑框与白色外边）', timeMs: performance.now() - t0 };
+
+  let bestFail = null;
+  for (const r of rects.slice(0, 6)) {
+    // 1. 优先尝试标准条码元信息头（向下兼容所有旧图）
+    const sep = findMetaSeparator(gray, w, h, r);
+    if (sep) {
+      const meta = readMetaFromRect(gray, w, h, r, sep);
+      if (meta) {
+        const out = tryDecodeGrid(gray, w, h, r, meta, sep.sepBot, 'bar', t0);
+        if (out.res) return out.res;
+        if (out.fail) bestFail = out.fail;
+        continue;
+      }
+    }
+
+    // 2. 纯文本头模式：白缝周期投影定格 + 内置字模读开头 8/10 字符元信息
+    const cands = detectTextGrid(gray, w, h, r);
+    for (const cand of cands) {
+      const shiftStep = Math.max(0.35, Math.min(1.0, cand.cellW / 24));
+      const microShifts = [[-shiftStep,0],[shiftStep,0],[0,-shiftStep],[0,shiftStep]];
+      for (const mode of ['b64', 'b32']) {
+        const cs = CHARSETS[mode];
+        const tps = getBuiltinTemplates(mode);
+        for (const useCal of [true, false]) {
+          const calRows = useCal ? Math.ceil(cs.alpha.length / cand.cols) : 0;
+          if (calRows >= cand.rows) continue;
+          const hSyms = new Uint8Array(cs.hdrLen);
+          let okHdr = true;
+          for (let k = 0; k < cs.hdrLen; k++) {
+            const rr = calRows + Math.floor(k / cand.cols), cc = k % cand.cols;
+            if (rr >= cand.rows) { okHdr = false; break; }
+            hSyms[k] = matchCell(gray, w, h, r.ix0 + cc * cand.cellW, r.iy0 + rr * cand.cellH, cand.cellW, cand.cellH, tps, microShifts).sym;
+          }
+          if (!okHdr) continue;
+          const meta = parseMetaBits(symbolsToMetaBits(hSyms, cs.bits), cs.hdrLen);
+          if (!meta || meta.mode !== mode || meta.cal !== useCal) continue;
+          if (meta.cols !== cand.cols || calRows + meta.dataRows !== cand.rows) continue;
+          const out = tryDecodeGrid(gray, w, h, r, meta, r.iy0, 'text', t0);
+          if (out.res) return out.res;
+          if (out.fail) bestFail = out.fail;
+        }
+      }
     }
   }
-  return bestFail || { ok: false, rect: rects[0], reason: '检测到黑框，但未识别出有效 48bit 元信息行', timeMs: performance.now() - t0 };
+  return bestFail || { ok: false, rect: rects[0], reason: '检测到黑框，但未识别出有效元信息（条码或纯文本头）', timeMs: performance.now() - t0 };
 }
 
 function fmtBytes(n) {
@@ -941,6 +1149,7 @@ tabDec.onclick = () => switchTab('dec');
 // === 编码 UI ===
 const encInput = document.getElementById('encInput'), encFile = document.getElementById('encFile'), encFileBanner = document.getElementById('encFileBanner');
 const encCharset = document.getElementById('encCharset');
+const encHeader = document.getElementById('encHeader'), encCal = document.getElementById('encCal');
 const encEcc = document.getElementById('encEcc'), encCols = document.getElementById('encCols'), encScale = document.getElementById('encScale'), encComp = document.getElementById('encComp');
 const encStatus = document.getElementById('encStatus'), encCompPill = document.getElementById('encCompPill'), encSpecPill = document.getElementById('encSpecPill');
 const encCopyTxt = document.getElementById('encCopyTxt'), encSavePng = document.getElementById('encSavePng'), encZen = document.getElementById('encZen');
@@ -1018,14 +1227,17 @@ async function refreshEncode() {
     encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = true;
     return;
   }
-  const cols = pickCols(wireSyms.length, colsCfg, scale, charset);
-  const dataRows = Math.ceil(wireSyms.length / cols);
+  const headerStyle = encHeader.value === 'text' ? 'text' : 'bar';
+  const useCal = encCal.checked;
+  const cols = pickCols(wireSyms.length, colsCfg, scale, charset, headerStyle, useCal);
+  const hdrLen = headerStyle === 'text' ? cs.hdrLen : 0;
+  const dataRows = Math.ceil((hdrLen + wireSyms.length) / cols);
   if (dataRows > 255) {
     encStatus.className = 'pill err'; encStatus.textContent = `行数 ${dataRows} > 255，请增大列数`;
     return;
   }
 
-  const { pw, ph, calCopies, calRows } = renderMatrixToCanvas(encCanvas, wireSyms, cols, dataRows, ecc, scale, charset);
+  const { pw, ph, calCopies, calRows } = renderMatrixToCanvas(encCanvas, wireSyms, cols, dataRows, ecc, scale, charset, headerStyle, useCal);
   encEmpty.classList.add('hidden'); encCanvas.classList.remove('hidden');
   const fullStr = Array.from(wireSyms, v => cs.alpha[v]).join('');
   const lines = []; for (let i = 0; i < fullStr.length; i += cols) lines.push(fullStr.slice(i, i + cols));
@@ -1043,7 +1255,8 @@ async function refreshEncode() {
   encSpecPill.className = (overH || overW) ? 'pill warn' : 'pill';
   const warnTxt = overH && overW ? ' · 超屏宽/高' : overH ? ' · 超屏高(可改1×)' : overW ? ' · 超屏宽' : '';
   encSpecPill.textContent = `${cols}×${dataRows} · ${wireSyms.length.toLocaleString()}字 · ${pw}×${ph}px${warnTxt}`;
-  encOutFootRight.innerHTML = `校准 <b>${calCopies}</b> 组${calRows > 1 ? `(${calRows}行)` : ''} · 单格 <b>${CW * scale}×${CH * scale}px</b> · 图像 <b>${pw}×${ph}px</b>`;
+  const calTxt = useCal ? `校准 <b>${calCopies}</b> 组${calRows > 1 ? `(${calRows}行)` : ''}` : '无校准行';
+  encOutFootRight.innerHTML = `${headerStyle === 'text' ? '纯文本头' : '条码头'} · ${calTxt} · 单格 <b>${CW * scale}×${CH * scale}px</b> · 图像 <b>${pw}×${ph}px</b>`;
   encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = false;
 }
 
@@ -1055,6 +1268,8 @@ document.getElementById('encClear').onclick = () => { encInput.value = ''; clear
 encInput.addEventListener('input', scheduleEncode);
 const PREF_KEYS = {
   charset: 'qr_char_charset',
+  header: 'qr_char_header',
+  cal: 'qr_char_cal',
   ecc: 'qr_char_ecc',
   cols: 'qr_char_cols',
   scale: 'qr_char_scale',
@@ -1064,6 +1279,10 @@ function loadEncPrefs() {
   try {
     const cs = localStorage.getItem(PREF_KEYS.charset);
     if (cs && [...encCharset.options].some(o => o.value === cs)) encCharset.value = cs;
+    const hd = localStorage.getItem(PREF_KEYS.header);
+    if (hd && [...encHeader.options].some(o => o.value === hd)) encHeader.value = hd;
+    const cl = localStorage.getItem(PREF_KEYS.cal);
+    if (cl === '0' || cl === '1') encCal.checked = cl === '1';
     const ec = localStorage.getItem(PREF_KEYS.ecc);
     if (ec && [...encEcc.options].some(o => o.value === ec)) encEcc.value = ec;
     const co = localStorage.getItem(PREF_KEYS.cols);
@@ -1077,6 +1296,8 @@ function loadEncPrefs() {
 function saveEncPrefs() {
   try {
     localStorage.setItem(PREF_KEYS.charset, encCharset.value);
+    localStorage.setItem(PREF_KEYS.header, encHeader.value);
+    localStorage.setItem(PREF_KEYS.cal, encCal.checked ? '1' : '0');
     localStorage.setItem(PREF_KEYS.ecc, encEcc.value);
     localStorage.setItem(PREF_KEYS.cols, encCols.value);
     localStorage.setItem(PREF_KEYS.scale, encScale.value);
@@ -1084,7 +1305,7 @@ function saveEncPrefs() {
   } catch {}
 }
 const onEncParamChange = () => { saveEncPrefs(); refreshEncode(); };
-encCharset.onchange = onEncParamChange; encEcc.onchange = onEncParamChange; encCols.onchange = onEncParamChange; encScale.onchange = onEncParamChange; encComp.onchange = onEncParamChange;
+encCharset.onchange = onEncParamChange; encHeader.onchange = onEncParamChange; encCal.onchange = onEncParamChange; encEcc.onchange = onEncParamChange; encCols.onchange = onEncParamChange; encScale.onchange = onEncParamChange; encComp.onchange = onEncParamChange;
 loadEncPrefs();
 refreshEncode();
 encCopyTxt.onclick = async () => { if (encLastTxt) showToast(await copyTextSafe(encLastTxt) ? '已复制编码文本' : '复制失败'); };
@@ -1163,7 +1384,9 @@ function handleDecodeImage(file) {
       document.getElementById('rState').style.color = 'var(--green)';
       document.getElementById('rName').textContent = res.isFile ? fname : '纯文本';
       document.getElementById('rSize').textContent = `${fmtBytes(fbytes.length)} (${fbytes.length.toLocaleString()} B)`;
-      document.getElementById('rSpec').textContent = `${res.meta.mode === 'b64' ? '64字' : '32字'} · ${res.meta.cols}×${res.meta.dataRows} (${res.meta.wireSymLen}字 · ${res.calCopies}组校准)`;
+      const hdrLabel = res.meta.headerStyle === 'text' ? '文本头' : '条码头';
+      const calLabel = res.meta.cal ? `${res.calCopies}组校准` : '自校准';
+      document.getElementById('rSpec').textContent = `${res.meta.mode === 'b64' ? '64字' : '32字'} · ${hdrLabel} · ${res.meta.cols}×${res.meta.dataRows} (${res.meta.wireSymLen}字 · ${calLabel})`;
       document.getElementById('rConf').textContent = `均 ${(res.avgConf*100).toFixed(1)}% / 低 ${(res.minConf*100).toFixed(1)}%`;
       const rEcc = document.getElementById('rEcc');
       if (res.meta.ecc === 'none') { rEcc.textContent = '仅检错（无 RS）'; rEcc.style.color = 'var(--text-3)'; }

@@ -19,6 +19,8 @@ if (fs.existsSync(cfgPath)) {
 }
 const CFG = {
   charset: 'b32',
+  header: 'bar',
+  cal: true,
   ecc: 'light',
   cols: 'auto',
   scale: 2,
@@ -31,8 +33,9 @@ const CFG = {
 
 // === 协议常量（与 char-tool.html 保持 100% 一致） ===
 // 帧头 11B: [0..1] MAGIC('QM' 0x51,0x4D) | [2] flags(bit0=comp, bit1=isFile, bit2..3=ecc, bit4=b64) | [3..6] payloadLen BE | [7..10] crc32 BE
-// 元信息行 (META_ROW): 50 个等宽纯黑白块 = [0] 白护边 + [1..48] 48bit元数据 + [49] 白护边
-//   48bit = magic(6b: 0b101011=32字 / 0b101100=64字) | cols(8b) | dataRows(8b) | wireSymLen(16b) | ecc(2b) | crc8(8b)
+// 元信息 48bit = magic(6b: 0x2b/0x2c 有校准行, 0x2d/0x2e 无校准行) | cols(8b) | dataRows(8b) | wireSymLen(16b) | ecc(2b) | crc8(8b)
+//   header='bar':  放在顶部黑白条码行（50等宽块 = 1白护边 + 48bit + 1白护边）
+//   header='text': 去掉黑白条码行与分隔黑条，直接编成开头 10字(b32)/8字(b64) 普通字符
 const MAGIC_0 = 0x51, MAGIC_1 = 0x4d, HDR_SIZE = 11;
 const FLAG_COMP = 0x01, FLAG_FILE = 0x02, FLAG_B64 = 0x10;
 const ECC_FLAGS = { none: 0x00, light: 0x04, medium: 0x08 };
@@ -42,13 +45,15 @@ const ECC_META = {
   light:  { id: 'light',  label: '轻度纠错', flag: ECC_FLAGS.light },
   medium: { id: 'medium', label: '中度纠错', flag: ECC_FLAGS.medium },
 };
-const META_MAGIC = 0x2b;    // 6-bit 0b101011 (32字 Base32)
-const META_MAGIC_64 = 0x2c; // 6-bit 0b101100 (64字 含小写+符号)
+const META_MAGIC = 0x2b;       // 6-bit 0b101011 (32字 + 校准行)
+const META_MAGIC_64 = 0x2c;    // 6-bit 0b101100 (64字 + 校准行)
+const META_MAGIC_NC = 0x2d;    // 6-bit 0b101101 (32字 + 无校准行)
+const META_MAGIC_64_NC = 0x2e; // 6-bit 0b101110 (64字 + 无校准行)
 const B32_ALPHA = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const B64_ALPHA = '0123456789ABCDEFGHJKMNPQRSTVWXYZ=(+^e)%t\\*q$f&#~pm!/@[]byd<>aurn';
 const CHARSETS = {
-  b32: { id: 'b32', label: "Crockford's Base32 (32字)", alpha: B32_ALPHA, bits: 5, metaMagic: META_MAGIC },
-  b64: { id: 'b64', label: '高辨识 64 字 (含小写+符号)', alpha: B64_ALPHA, bits: 6, metaMagic: META_MAGIC_64 },
+  b32: { id: 'b32', label: "Crockford's Base32 (32字)", alpha: B32_ALPHA, bits: 5, hdrLen: 10, metaMagic: META_MAGIC, metaMagicNc: META_MAGIC_NC },
+  b64: { id: 'b64', label: '高辨识 64 字 (含小写+符号)', alpha: B64_ALPHA, bits: 6, hdrLen: 8, metaMagic: META_MAGIC_64, metaMagicNc: META_MAGIC_64_NC },
 };
 const CW = 9, CH = 11; // 7x9 点阵字形 + 四周 1 逻辑像素留白
 
@@ -215,9 +220,10 @@ function buildFrame(payload, { compressed, isFile, ecc, charset = 'b32' }) {
   return frame;
 }
 
-function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32') {
+function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32', useCal = true) {
   // 40-bit payload + 8-bit CRC8 = 48 bits
-  const magic = charset === 'b64' ? META_MAGIC_64 : META_MAGIC;
+  const cs = CHARSETS[charset] || CHARSETS.b32;
+  const magic = useCal ? cs.metaMagic : cs.metaMagicNc;
   const b = new Uint8Array(5);
   b[0] = (magic << 2) | ((cols >> 6) & 0x03);
   b[1] = ((cols & 0x3f) << 2) | ((dataRows >> 6) & 0x03);
@@ -229,6 +235,18 @@ function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32') {
   for (let i = 0; i < 40; i++) bits[i] = (b[i >> 3] >> (7 - (i & 7))) & 1;
   for (let i = 0; i < 8; i++) bits[40 + i] = (c >> (7 - i)) & 1;
   return bits;
+}
+function metaBitsToSymbols(bits, symBits) {
+  const len = Math.ceil(bits.length / symBits), out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    let v = 0;
+    for (let k = 0; k < symBits; k++) {
+      const bi = i * symBits + k;
+      v = (v << 1) | (bi < bits.length ? bits[bi] : 0);
+    }
+    out[i] = v;
+  }
+  return out;
 }
 
 function pickCols(wireSymLen, colsCfg) {
@@ -252,19 +270,21 @@ function pngChunk(type, data) {
   return Buffer.concat([len, t, data, crc]);
 }
 
-function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32') {
+function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32', headerStyle = 'bar', useCal = true) {
   const cs = CHARSETS[charset] || CHARSETS.b32;
   const alpha = cs.alpha, alphaLen = alpha.length;
-  const calRows = Math.ceil(alphaLen / cols);
+  const isTextHdr = headerStyle === 'text';
+  const calRows = useCal ? Math.ceil(alphaLen / cols) : 0;
   const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
   const Q = 4 * s;         // 外白安静区
-  const B = 3 * s;         // 黑框与分隔条厚度
-  const metaH = 10 * s;    // 元信息行高度
+  const B = isTextHdr ? 2 * s : 3 * s; // 外框厚度（纯文本头更纤细）
+  const metaH = isTextHdr ? 0 : 2;     // 条码头固定 2px 高
+  const sepH = isTextHdr ? 0 : 2;      // 细分隔线固定 2px 高
   const innerW = cols * CW * s;
   const totalRows = calRows + dataRows;
   const gridH = totalRows * CH * s;
   const pw = Q + B + innerW + B + Q;
-  const ph = Q + B + metaH + B + gridH + B + Q;
+  const ph = Q + B + metaH + sepH + gridH + B + Q;
 
   // 8-bit 灰度缓冲区（255 = 白，0 = 黑）
   const img = Buffer.alloc(pw * ph, 255);
@@ -275,28 +295,29 @@ function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32') {
   };
 
   // 外黑框
-  const bx = Q, by = Q, bw = B + innerW + B, bh = B + metaH + B + gridH + B;
+  const bx = Q, by = Q, bw = B + innerW + B, bh = ph - Q * 2;
   fillRect(bx, by, bw, B, 0);
   fillRect(bx, by + bh - B, bw, B, 0);
   fillRect(bx, by, B, bh, 0);
   fillRect(bx + bw - B, by, B, bh, 0);
 
   const ix0 = bx + B, iy0 = by + B;
-  // 50 等宽块元信息行：[0] 白护边 + [1..48] 元数据 + [49] 白护边
-  const metaBits = buildMetaBits(cols, dataRows, syms.length, ecc, cs.id);
-  for (let i = 0; i < 48; i++) {
-    if (metaBits[i]) {
-      const sx = ix0 + Math.round(((i + 1) * innerW) / 50);
-      const ex = ix0 + Math.round(((i + 2) * innerW) / 50);
-      fillRect(sx, iy0, ex - sx, metaH, 0);
+  const metaBits = buildMetaBits(cols, dataRows, syms.length, ecc, cs.id, useCal);
+  let gridY0 = iy0;
+  if (!isTextHdr) {
+    // 50 等宽块元信息行：[0] 白护边 + [1..48] 元数据 + [49] 白护边
+    for (let i = 0; i < 48; i++) {
+      if (metaBits[i]) {
+        const sx = ix0 + Math.round(((i + 1) * innerW) / 50);
+        const ex = ix0 + Math.round(((i + 2) * innerW) / 50);
+        fillRect(sx, iy0, ex - sx, metaH, 0);
+      }
     }
+    const sepY = iy0 + metaH;
+    fillRect(ix0, sepY, innerW, sepH, 0);
+    gridY0 = sepY + sepH;
   }
 
-  // 分隔黑条
-  const sepY = iy0 + metaH;
-  fillRect(ix0, sepY, innerW, B, 0);
-
-  const gridY0 = sepY + B;
   const drawGlyph = (sym, r, c) => {
     const glyph = FONT_7X9[alpha[sym]];
     const gx = ix0 + (c * CW + 1) * s;
@@ -309,22 +330,26 @@ function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32') {
     }
   };
 
-  // 顶部校准行（cols >= alphaLen 时重复多组平均抗噪；cols < alphaLen 时换行占 calRows 行）
-  let calCopies = 1;
-  if (cols >= alphaLen) {
-    calCopies = Math.floor(cols / alphaLen);
-    for (let copy = 0; copy < calCopies; copy++) {
-      for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, 0, copy * alphaLen + sym);
+  // 可选顶部校准行
+  let calCopies = 0;
+  if (useCal) {
+    if (cols >= alphaLen) {
+      calCopies = Math.floor(cols / alphaLen);
+      for (let copy = 0; copy < calCopies; copy++) {
+        for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, 0, copy * alphaLen + sym);
+      }
+    } else {
+      calCopies = 1;
+      for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, Math.floor(sym / cols), sym % cols);
     }
-  } else {
-    for (let sym = 0; sym < alphaLen; sym++) drawGlyph(sym, Math.floor(sym / cols), sym % cols);
   }
 
-  // 数据字符
-  for (let k = 0; k < syms.length; k++) {
-    const r = calRows + Math.floor(k / cols);
-    const c = k % cols;
-    drawGlyph(syms[k], r, c);
+  // 数据字符（纯文本头模式在开头拼入 10/8 字符元信息）
+  const hdrSyms = isTextHdr ? metaBitsToSymbols(metaBits, cs.bits) : new Uint8Array(0);
+  const stream = isTextHdr ? new Uint8Array(hdrSyms.length + syms.length) : syms;
+  if (isTextHdr) { stream.set(hdrSyms, 0); stream.set(syms, hdrSyms.length); }
+  for (let k = 0; k < stream.length; k++) {
+    drawGlyph(stream[k], calRows + Math.floor(k / cols), k % cols);
   }
 
   // 打包为 8-bit 灰度 PNG (color type = 0)
@@ -360,13 +385,15 @@ function resolveOutPath(outCfg, autoName) {
 
 function main() {
   const args = process.argv.slice(2);
-  let inputArg = '', outOverride = '', textArg = null, charsetOpt = String(CFG.charset || 'b32').toLowerCase(), eccOpt = CFG.ecc, colsOpt = CFG.cols, scaleOpt = CFG.scale;
+  let inputArg = '', outOverride = '', textArg = null, charsetOpt = String(CFG.charset || 'b32').toLowerCase(), headerOpt = String(CFG.header || 'bar').toLowerCase(), calOpt = CFG.cal !== false, eccOpt = CFG.ecc, colsOpt = CFG.cols, scaleOpt = CFG.scale;
   let compOpt = !!CFG.compress, exportTxtOpt = CFG.exportTxt !== false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if ((a === '-o' || a === '--out') && args[i + 1]) outOverride = args[++i];
     else if ((a === '-t' || a === '--text') && i + 1 < args.length) textArg = args[++i];
     else if (a === '--charset' && args[i + 1]) charsetOpt = args[++i].toLowerCase();
+    else if (a === '--header' && args[i + 1]) headerOpt = args[++i].toLowerCase();
+    else if (a === '--no-cal') calOpt = false;
     else if (a === '--ecc' && args[i + 1]) eccOpt = args[++i].toLowerCase();
     else if (a === '--cols' && args[i + 1]) colsOpt = args[++i];
     else if (a === '--scale' && args[i + 1]) scaleOpt = Number(args[++i]);
@@ -376,12 +403,13 @@ function main() {
       console.log('用法:');
       console.log('  编码文件: node server.js <文件路径> [-o <输出PNG路径>]');
       console.log('  编码文本: node server.js -t "<文本内容>" [-o <输出PNG路径>]');
-      console.log('可选参数: --charset b32|b64   --ecc none|light|medium   --cols auto|<32..255>   --scale 1|2|3   --no-comp   --no-txt');
+      console.log('可选参数: --charset b32|b64   --header bar|text   --no-cal   --ecc none|light|medium   --cols auto|<32..255>   --scale 1|2|3   --no-comp   --no-txt');
       process.exit(0);
     } else if (!inputArg) inputArg = a;
   }
 
   if (!CHARSETS[charsetOpt]) { console.error(`错误: charset 必须是 b32 / b64，当前为 ${charsetOpt}`); process.exit(1); }
+  if (headerOpt !== 'bar' && headerOpt !== 'text') { console.error(`错误: header 必须是 bar / text，当前为 ${headerOpt}`); process.exit(1); }
   if (!ECC_META[eccOpt]) { console.error(`错误: ecc 必须是 none / light / medium，当前为 ${eccOpt}`); process.exit(1); }
   const cs = CHARSETS[charsetOpt];
 
@@ -428,14 +456,15 @@ function main() {
     process.exit(1);
   }
 
-  const cols = pickCols(wireSyms.length, colsOpt);
-  const dataRows = Math.ceil(wireSyms.length / cols);
+  const hdrLen = headerOpt === 'text' ? cs.hdrLen : 0;
+  const cols = pickCols(wireSyms.length + hdrLen, colsOpt);
+  const dataRows = Math.ceil((hdrLen + wireSyms.length) / cols);
   if (dataRows > 255) {
     console.error(`错误: 行数 ${dataRows} 超过 255，请增大 --cols`);
     process.exit(1);
   }
 
-  const { png, pw, ph, calCopies, calRows } = renderMatrixPNG(wireSyms, cols, dataRows, eccOpt, scaleOpt, cs.id);
+  const { png, pw, ph, calCopies, calRows } = renderMatrixPNG(wireSyms, cols, dataRows, eccOpt, scaleOpt, cs.id, headerOpt, calOpt);
   const autoName = CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}.${cols}x${dataRows}_ch.png` : `${baseName}_ch.png`;
   const outPath = resolveOutPath(outOverride || CFG.output || '', autoName);
   fs.writeFileSync(outPath, png);
@@ -454,8 +483,9 @@ function main() {
   console.log('生成成功:');
   console.log(`  输入来源: ${labelName} (${fmtBytes(rawBytes.length)})`);
   console.log(`  载荷大小: ${fmtBytes(payload.length)} (${compressed ? 'deflate-raw 压缩' + ratio : '未压缩'})`);
-  console.log(`  编码参数: ${cs.label} · ${ECC_META[eccOpt].label}${rs ? ' · ' + rs.spec : ''}`);
-  console.log(`  矩阵规格: ${cols} 列 × ${dataRows} 行（共 ${wireSyms.length.toLocaleString()} 字 · 顶部 ${calCopies} 组校准${calRows > 1 ? ` / ${calRows} 行` : ''}）`);
+  const calDesc = calOpt ? `顶部 ${calCopies} 组校准${calRows > 1 ? ` / ${calRows} 行` : ''}` : '无校准行（内置字模+自校准）';
+  console.log(`  编码参数: ${cs.label} · ${headerOpt === 'text' ? '纯文本头' : '条码头'} · ${ECC_META[eccOpt].label}${rs ? ' · ' + rs.spec : ''}`);
+  console.log(`  矩阵规格: ${cols} 列 × ${dataRows} 行（共 ${wireSyms.length.toLocaleString()} 字 · ${calDesc}）`);
   console.log(`  图片尺寸: ${pw}×${ph}px (scale=${Math.max(1, Math.min(6, Math.floor(Number(scaleOpt) || 2)))})`);
   console.log(`  输出 PNG: ${outPath} (${fmtBytes(png.length)})`);
   if (txtPath) console.log(`  输出 TXT: ${txtPath}`);

@@ -30,8 +30,8 @@ node server.js <文件路径>
 # 编码文本
 node server.js -t "需要编码的文本内容"
 
-# 临时指定字符集 / 列数 / 纠错 / 缩放倍数
-node server.js <文件路径> --charset b64 --cols 128 --ecc light --scale 1
+# 纯净纯文本外观（去条码 + 去 0123...Z 校准行）
+node server.js <文件路径> --charset b64 --header text --no-cal --scale 1
 ```
 
 ### 方式三：纯浏览器离线操作
