@@ -75,6 +75,11 @@ body.zen .canvas-stage canvas { max-width: none; max-height: none; width: auto; 
 body.zen .toast { bottom: 10px; padding: 4px 10px; font-size: 11px; }
 kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: var(--surface-sub); border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text-2); }
 .empty-hint { color: var(--text-3); font-size: 13px; text-align: center; padding: 24px; line-height: 1.7; }
+.seg-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; max-height: 110px; overflow: auto; }
+.seg-p { padding: 2px 7px; border-radius: 5px; font-size: 11px; font-family: var(--mono); border: 1px solid var(--border); background: var(--surface-sub); color: var(--text-3); }
+.seg-p.got { background: var(--green-soft); border-color: #bbf7d0; color: var(--green); font-weight: 600; }
+.pager { display: inline-flex; align-items: center; gap: 5px; }
+.pager .btn { height: 26px; padding: 0 8px; font-size: 12px; }
 @media (max-width: 900px) { .enc-body { grid-template-columns: 1fr; grid-template-rows: 180px 1fr; } .topbar-meta { display: none; } }
 </style>
 </head>
@@ -138,9 +143,11 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
         <option value="text">头样式: 纯文本 (隐蔽)</option>
       </select>
       <label class="chk" title="关闭后不画顶部 0123...Z 校准行，改为内置字模+二次自校准（省 1~2 行、无字母表特征）"><input type="checkbox" id="encCal" checked>校准行</label>
+      <label class="chk" title="超过单屏高度或单帧上限时自动切分为多帧，←/→ 翻页；接收端按任意顺序连续 Ctrl+V 自动拼合"><input type="checkbox" id="encSplit" checked>按屏分页</label>
       <label class="chk" title="仅当 deflate-raw 压缩后更小时才启用"><input type="checkbox" id="encComp" checked>压缩</label>
       <button type="button" class="btn" id="encCopyTxt" disabled>复制文本</button>
       <button type="button" class="btn" id="encSavePng" disabled>下载 PNG</button>
+      <button type="button" class="btn hidden" id="encSaveAllPng">下载全部</button>
       <button type="button" class="btn btn-primary" id="encZen" disabled title="视口内全屏展示（快捷键 F），点击画面恢复">全屏展示</button>
     </div>
   </div>
@@ -174,6 +181,11 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
     <div class="pane" id="encOutPane">
       <div class="pane-head" id="encOutHead">
         <div class="pane-title">字符矩阵预览（点击画面可切换全屏）</div>
+        <div class="pager hidden" id="encPager">
+          <button type="button" class="btn" id="encPrevPage" title="上一帧 (←)">◀</button>
+          <span class="pill" id="encPageLabel">1 / 1</span>
+          <button type="button" class="btn" id="encNextPage" title="下一帧 (→)">▶</button>
+        </div>
         <div class="pane-meta" id="encOutMeta">32 / 64 字高辨识 · 7×9 点阵字库</div>
       </div>
       <div class="canvas-stage" id="encStage">
@@ -229,6 +241,15 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
         <div class="kv"><span>压缩状态</span><b id="rComp">-</b></div>
       </div>
 
+      <div class="card hidden" id="decMultiBox">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div class="card-title" id="decMultiTitle">多帧拼合进度</div>
+          <button type="button" class="btn" id="decMultiReset" style="height:24px;padding:0 8px;font-size:11px;">重置分段</button>
+        </div>
+        <div class="kv"><span>任务 ID (CRC32)</span><b id="decMultiId">-</b></div>
+        <div class="seg-pills" id="decMultiPills"></div>
+      </div>
+
       <div class="card grow" id="decTextCard">
         <div class="pane-head">
           <div class="pane-title">内容预览</div>
@@ -246,8 +267,8 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
 
 <script>
 // === 协议常量（与 server.js 保持 100% 一致，纯前端自包含零依赖） ===
-const MAGIC_0 = 0x51, MAGIC_1 = 0x4d, HDR_SIZE = 11;
-const FLAG_COMP = 0x01, FLAG_FILE = 0x02;
+const MAGIC_0 = 0x51, MAGIC_1 = 0x4d, HDR_SIZE = 11, MULTI_HDR_SIZE = 17;
+const FLAG_COMP = 0x01, FLAG_FILE = 0x02, FLAG_MULTI = 0x20;
 const ECC_FLAGS = { none: 0x00, light: 0x04, medium: 0x08 };
 const ECC_MASK = 0x0c;
 const ECC_IDS = { none: 0, light: 1, medium: 2 };
@@ -500,17 +521,48 @@ async function inflateRawBytes(data) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-function buildFrame(payload, { compressed, isFile, ecc, charset = 'b32' }) {
-  const hdr = new Uint8Array(HDR_SIZE), hv = new DataView(hdr.buffer);
+function buildFrame(payload, { compressed, isFile, ecc, charset = 'b32', multi = null }) {
+  const isMulti = !!(multi && multi.segTotal >= 2);
+  const hdrSz = isMulti ? MULTI_HDR_SIZE : HDR_SIZE;
+  const hdr = new Uint8Array(hdrSz), hv = new DataView(hdr.buffer);
   hdr[0] = MAGIC_0; hdr[1] = MAGIC_1;
-  hdr[2] = (compressed ? FLAG_COMP : 0) | (isFile ? FLAG_FILE : 0) | ECC_FLAGS[ecc] | (charset === 'b64' ? FLAG_B64 : 0);
+  hdr[2] = (compressed ? FLAG_COMP : 0) | (isFile ? FLAG_FILE : 0) | ECC_FLAGS[ecc] | (charset === 'b64' ? FLAG_B64 : 0) | (isMulti ? FLAG_MULTI : 0);
   hv.setUint32(3, payload.length, false); hv.setUint32(7, 0, false);
-  const crcBuf = new Uint8Array(HDR_SIZE + payload.length);
-  crcBuf.set(hdr, 0); crcBuf.set(payload, HDR_SIZE);
+  if (isMulti) {
+    hv.setUint32(11, multi.fileId >>> 0, false);
+    hdr[15] = multi.segIndex & 0xff;
+    hdr[16] = multi.segTotal & 0xff;
+  }
+  const crcBuf = new Uint8Array(hdrSz + payload.length);
+  crcBuf.set(hdr, 0); crcBuf.set(payload, hdrSz);
   hv.setUint32(7, crc32(crcBuf), false);
-  const frame = new Uint8Array(HDR_SIZE + payload.length);
-  frame.set(hdr, 0); frame.set(payload, HDR_SIZE);
+  const frame = new Uint8Array(hdrSz + payload.length);
+  frame.set(hdr, 0); frame.set(payload, hdrSz);
   return frame;
+}
+
+function maxRawSymsForWire(maxWire, rs) {
+  if (!rs) return maxWire;
+  const fullBlocks = Math.floor(maxWire / rs.fieldMax);
+  const rem = maxWire % rs.fieldMax;
+  return fullBlocks * rs.maxData + (rem > rs.nsym ? rem - rs.nsym : 0);
+}
+
+function calcMaxPayloadBytes(cols, vpH, scale, cs, headerStyle, useCal, rs, isMulti) {
+  const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
+  const isTextHdr = headerStyle === 'text';
+  const Q = 4 * s, B = isTextHdr ? 2 * s : 3 * s, metaH = isTextHdr ? 0 : 2, sepH = isTextHdr ? 0 : 2;
+  const calRows = useCal ? Math.ceil(cs.alpha.length / cols) : 0;
+  const padY = Q + B + metaH + sepH + B + Q;
+  const maxTotalRows = vpH > 0 ? Math.floor((vpH - padY) / (CH * s)) : 255;
+  const maxDataRows = Math.max(1, Math.min(255, maxTotalRows - calRows));
+  const maxStreamSyms = Math.min(65025, maxDataRows * cols);
+  const hdrLen = isTextHdr ? cs.hdrLen : 0;
+  const maxWire = Math.max(1, maxStreamSyms - hdrLen);
+  const maxRaw = maxRawSymsForWire(maxWire, rs);
+  const maxFrameBytes = Math.floor((maxRaw * cs.bits) / 8);
+  const hdrSz = isMulti ? MULTI_HDR_SIZE : HDR_SIZE;
+  return Math.max(0, maxFrameBytes - hdrSz);
 }
 
 function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32', useCal = true) {
@@ -1012,22 +1064,37 @@ function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0) {
         return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: '帧头魔数不匹配' };
       }
       const flags = frame[2];
-      const hv = new DataView(frame.buffer, frame.byteOffset, HDR_SIZE);
+      const isMulti = !!(flags & FLAG_MULTI);
+      const hdrSz = isMulti ? MULTI_HDR_SIZE : HDR_SIZE;
+      if (frame.length < hdrSz) {
+        return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: '帧头长度不足' };
+      }
+      const hv = new DataView(frame.buffer, frame.byteOffset, hdrSz);
       const origPayloadLen = hv.getUint32(3, false), expectedCrc = hv.getUint32(7, false);
-      if (origPayloadLen !== frame.length - HDR_SIZE) {
+      if (origPayloadLen !== frame.length - hdrSz) {
         return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: '载荷长度不匹配' };
       }
-      const payload = frame.subarray(HDR_SIZE, HDR_SIZE + origPayloadLen);
-      const crcBuf = new Uint8Array(HDR_SIZE + origPayloadLen);
-      crcBuf.set(frame.subarray(0, HDR_SIZE), 0);
+      const payload = frame.subarray(hdrSz, hdrSz + origPayloadLen);
+      const crcBuf = new Uint8Array(hdrSz + origPayloadLen);
+      crcBuf.set(frame.subarray(0, hdrSz), 0);
       crcBuf[7] = crcBuf[8] = crcBuf[9] = crcBuf[10] = 0;
-      crcBuf.set(payload, HDR_SIZE);
+      crcBuf.set(payload, hdrSz);
       if (crc32(crcBuf) !== expectedCrc) {
         return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: 'CRC32 校验失败' };
+      }
+      let multiInfo = null;
+      if (isMulti) {
+        const fileId = hv.getUint32(11, false);
+        const segIndex = frame[15], segTotal = frame[16];
+        if (segTotal < 2 || segIndex >= segTotal) {
+          return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: '分段序号无效' };
+        }
+        multiInfo = { fileId, segIndex, segTotal };
       }
       return {
         ok: true, rect: r, meta: { ...meta, headerStyle }, cellW, cellH, calCopies,
         compressed: !!(flags & FLAG_COMP), isFile: !!(flags & FLAG_FILE),
+        multi: multiInfo,
         payload, rsFixed, rsSpec: rs ? rs.spec : '',
         avgConf: pass.avgConf, minConf: pass.minConf,
         timeMs: performance.now() - t0,
@@ -1149,14 +1216,57 @@ tabDec.onclick = () => switchTab('dec');
 // === 编码 UI ===
 const encInput = document.getElementById('encInput'), encFile = document.getElementById('encFile'), encFileBanner = document.getElementById('encFileBanner');
 const encCharset = document.getElementById('encCharset');
-const encHeader = document.getElementById('encHeader'), encCal = document.getElementById('encCal');
+const encHeader = document.getElementById('encHeader'), encCal = document.getElementById('encCal'), encSplit = document.getElementById('encSplit');
 const encEcc = document.getElementById('encEcc'), encCols = document.getElementById('encCols'), encScale = document.getElementById('encScale'), encComp = document.getElementById('encComp');
 const encStatus = document.getElementById('encStatus'), encCompPill = document.getElementById('encCompPill'), encSpecPill = document.getElementById('encSpecPill');
-const encCopyTxt = document.getElementById('encCopyTxt'), encSavePng = document.getElementById('encSavePng'), encZen = document.getElementById('encZen');
+const encCopyTxt = document.getElementById('encCopyTxt'), encSavePng = document.getElementById('encSavePng'), encSaveAllPng = document.getElementById('encSaveAllPng'), encZen = document.getElementById('encZen');
+const encPager = document.getElementById('encPager'), encPrevPage = document.getElementById('encPrevPage'), encNextPage = document.getElementById('encNextPage'), encPageLabel = document.getElementById('encPageLabel');
 const encCanvas = document.getElementById('encCanvas'), encEmpty = document.getElementById('encEmpty');
 const encInFoot = document.getElementById('encInFoot'), encOutName = document.getElementById('encOutName');
 const encOutFootLeft = document.getElementById('encOutFootLeft'), encOutFootRight = document.getElementById('encOutFootRight');
 let encFileState = null, encLastBase = 'text', encLastTxt = '', encSeq = 0, encTimer = null;
+let encPages = [], encPageIdx = 0, encRenderOpts = null;
+
+function renderEncPage(idx, toastNav = false) {
+  if (!encPages.length || !encRenderOpts) return;
+  encPageIdx = Math.max(0, Math.min(encPages.length - 1, idx));
+  const pg = encPages[encPageIdx];
+  const { scale, charset, headerStyle, useCal, ecc, rawBytesLen, payloadLen, compressed } = encRenderOpts;
+  const cs = CHARSETS[charset];
+  const { pw, ph, calCopies, calRows } = renderMatrixToCanvas(encCanvas, pg.wireSyms, pg.cols, pg.dataRows, ecc, scale, charset, headerStyle, useCal);
+  encEmpty.classList.add('hidden'); encCanvas.classList.remove('hidden');
+  const fullStr = Array.from(pg.wireSyms, v => cs.alpha[v]).join('');
+  const lines = []; for (let i = 0; i < fullStr.length; i += pg.cols) lines.push(fullStr.slice(i, i + pg.cols));
+  encLastTxt = lines.join('\n');
+
+  const multi = encPages.length > 1;
+  encPager.classList.toggle('hidden', !multi);
+  encSaveAllPng.classList.toggle('hidden', !multi);
+  encPageLabel.textContent = `${encPageIdx + 1} / ${encPages.length}`;
+  encPrevPage.disabled = encPageIdx === 0;
+  encNextPage.disabled = encPageIdx === encPages.length - 1;
+  encSavePng.textContent = multi ? `下载第 ${encPageIdx + 1} 帧` : '下载 PNG';
+  encOutName.textContent = multi ? `${encLastBase}_p${encPageIdx + 1}.png` : `${encLastBase}_ch.png`;
+
+  const ratio = rawBytesLen > 0 ? `${((payloadLen / rawBytesLen) * 100).toFixed(1)}%` : '100%';
+  encStatus.className = 'pill ok';
+  encStatus.textContent = multi ? `已生成 ${encPages.length} 帧` : '已生成';
+  encCompPill.classList.remove('hidden');
+  encCompPill.className = compressed ? 'pill ok' : 'pill';
+  encCompPill.textContent = compressed ? `原 ${fmtBytes(rawBytesLen)} → 压缩 ${fmtBytes(payloadLen)} (${ratio})` : `原 ${fmtBytes(rawBytesLen)} · 未压缩`;
+
+  const vp = getTargetViewport();
+  const overH = ph > vp.h, overW = pw > vp.w;
+  encSpecPill.classList.remove('hidden');
+  encSpecPill.className = (overH || overW) ? 'pill warn' : 'pill';
+  const warnTxt = overH && overW ? ' · 超屏宽/高' : overH ? ' · 超屏高(可改1×)' : overW ? ' · 超屏宽' : '';
+  const pgTag = multi ? `第${encPageIdx + 1}/${encPages.length}帧 · ` : '';
+  encSpecPill.textContent = `${pgTag}${pg.cols}×${pg.dataRows} · ${pg.wireSyms.length.toLocaleString()}字 · ${pw}×${ph}px${warnTxt}`;
+  const calTxt = useCal ? `校准 <b>${calCopies}</b> 组${calRows > 1 ? `(${calRows}行)` : ''}` : '无校准行';
+  encOutFootRight.innerHTML = `${headerStyle === 'text' ? '纯文本头' : '条码头'} · ${calTxt} · 单格 <b>${CW * scale}×${CH * scale}px</b> · 图像 <b>${pw}×${ph}px</b>`;
+  encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = false;
+  if (toastNav && multi) showToast(`第 ${encPageIdx + 1} / ${encPages.length} 帧（←/→ 翻页）`, 900);
+}
 
 function setEncFile(file) {
   if (!file) return;
@@ -1193,7 +1303,10 @@ async function refreshEncode() {
   } else {
     const txt = encInput.value;
     if (!txt) {
-      encLastTxt = ''; encCanvas.classList.add('hidden'); encEmpty.classList.remove('hidden');
+      encLastTxt = ''; encPages = []; encPageIdx = 0; encRenderOpts = null;
+      encCanvas.classList.add('hidden'); encEmpty.classList.remove('hidden');
+      encPager.classList.add('hidden'); encSaveAllPng.classList.add('hidden');
+      encSavePng.textContent = '下载 PNG';
       encStatus.className = 'pill'; encStatus.textContent = '输入文本或拖入文件';
       encCompPill.classList.add('hidden'); encSpecPill.classList.add('hidden');
       encInFoot.innerHTML = '模式：<b>文本</b> · 0 B'; encOutName.textContent = 'text_ch.png';
@@ -1218,46 +1331,59 @@ async function refreshEncode() {
 
   const { data: payload, compressed } = useComp ? await deflateRawIfSmaller(packed) : { data: packed, compressed: false };
   if (seq !== encSeq) return;
-  const frame = buildFrame(payload, { compressed, isFile, ecc, charset });
-  const rawSyms = bytesToSymbols(frame, cs.bits);
-  const wireSyms = rs ? rs.encodeInterleaved(rawSyms) : rawSyms;
-  if (wireSyms.length > 65025) {
-    encStatus.className = 'pill err'; encStatus.textContent = `超出单帧上限 (${wireSyms.length} > 65025 字)`;
-    encCanvas.classList.add('hidden'); encEmpty.classList.remove('hidden');
-    encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = true;
-    return;
-  }
   const headerStyle = encHeader.value === 'text' ? 'text' : 'bar';
   const useCal = encCal.checked;
-  const cols = pickCols(wireSyms.length, colsCfg, scale, charset, headerStyle, useCal);
-  const hdrLen = headerStyle === 'text' ? cs.hdrLen : 0;
-  const dataRows = Math.ceil((hdrLen + wireSyms.length) / cols);
-  if (dataRows > 255) {
-    encStatus.className = 'pill err'; encStatus.textContent = `行数 ${dataRows} > 255，请增大列数`;
-    return;
-  }
-
-  const { pw, ph, calCopies, calRows } = renderMatrixToCanvas(encCanvas, wireSyms, cols, dataRows, ecc, scale, charset, headerStyle, useCal);
-  encEmpty.classList.add('hidden'); encCanvas.classList.remove('hidden');
-  const fullStr = Array.from(wireSyms, v => cs.alpha[v]).join('');
-  const lines = []; for (let i = 0; i < fullStr.length; i += cols) lines.push(fullStr.slice(i, i + cols));
-  encLastTxt = lines.join('\n');
-
-  const ratio = rawBytes.length > 0 ? `${((payload.length / rawBytes.length) * 100).toFixed(1)}%` : '100%';
-  encStatus.className = 'pill ok'; encStatus.textContent = `已生成`;
-  encCompPill.classList.remove('hidden');
-  encCompPill.className = compressed ? 'pill ok' : 'pill';
-  encCompPill.textContent = compressed ? `原 ${fmtBytes(rawBytes.length)} → 压缩 ${fmtBytes(payload.length)} (${ratio})` : `原 ${fmtBytes(rawBytes.length)} · 未压缩`;
+  const autoSplit = encSplit.checked;
   const vp = getTargetViewport();
-  const overH = ph > vp.h;
-  const overW = pw > vp.w;
-  encSpecPill.classList.remove('hidden');
-  encSpecPill.className = (overH || overW) ? 'pill warn' : 'pill';
-  const warnTxt = overH && overW ? ' · 超屏宽/高' : overH ? ' · 超屏高(可改1×)' : overW ? ' · 超屏宽' : '';
-  encSpecPill.textContent = `${cols}×${dataRows} · ${wireSyms.length.toLocaleString()}字 · ${pw}×${ph}px${warnTxt}`;
-  const calTxt = useCal ? `校准 <b>${calCopies}</b> 组${calRows > 1 ? `(${calRows}行)` : ''}` : '无校准行';
-  encOutFootRight.innerHTML = `${headerStyle === 'text' ? '纯文本头' : '条码头'} · ${calTxt} · 单格 <b>${CW * scale}×${CH * scale}px</b> · 图像 <b>${pw}×${ph}px</b>`;
-  encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = false;
+  const hdrLen = headerStyle === 'text' ? cs.hdrLen : 0;
+
+  // 先用单帧尝试
+  const singleFrame = buildFrame(payload, { compressed, isFile, ecc, charset });
+  const singleRawSyms = bytesToSymbols(singleFrame, cs.bits);
+  const singleWireSyms = rs ? rs.encodeInterleaved(singleRawSyms) : singleRawSyms;
+  const singleCols = pickCols(singleWireSyms.length, colsCfg, scale, charset, headerStyle, useCal);
+  const singleDataRows = Math.ceil((hdrLen + singleWireSyms.length) / singleCols);
+  const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
+  const isTextHdr = headerStyle === 'text';
+  const calRowsSingle = useCal ? Math.ceil(cs.alpha.length / singleCols) : 0;
+  const padYSingle = (4 * s + (isTextHdr ? 2 * s : 3 * s)) * 2 + (isTextHdr ? 0 : 4);
+  const singlePh = padYSingle + (calRowsSingle + singleDataRows) * CH * s;
+  const needSplit = singleWireSyms.length > 65025 || singleDataRows > 255 || (autoSplit && singlePh > vp.h);
+
+  const prevPage = encPageIdx;
+  if (!needSplit) {
+    encPages = [{ wireSyms: singleWireSyms, cols: singleCols, dataRows: singleDataRows }];
+  } else {
+    const pageCols = pickCols(Math.min(singleWireSyms.length, 65025), colsCfg, scale, charset, headerStyle, useCal);
+    const maxSegBytes = calcMaxPayloadBytes(pageCols, autoSplit ? vp.h : 0, scale, cs, headerStyle, useCal, rs, true);
+    if (maxSegBytes < 16) {
+      encStatus.className = 'pill err'; encStatus.textContent = '当前视口太矮无法分页，请调小缩放(1×)或增大窗口';
+      encCanvas.classList.add('hidden'); encEmpty.classList.remove('hidden');
+      encPager.classList.add('hidden'); encSaveAllPng.classList.add('hidden');
+      encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = true;
+      return;
+    }
+    const segTotal = Math.ceil(payload.length / maxSegBytes);
+    if (segTotal > 255) {
+      encStatus.className = 'pill err'; encStatus.textContent = `需要 ${segTotal} 帧（上限 255），请切 1×/64字 或使用喷泉码`;
+      encCanvas.classList.add('hidden'); encEmpty.classList.remove('hidden');
+      encPager.classList.add('hidden'); encSaveAllPng.classList.add('hidden');
+      encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = true;
+      return;
+    }
+    const fileId = crc32(payload);
+    encPages = [];
+    for (let i = 0; i < segTotal; i++) {
+      const seg = payload.subarray(i * maxSegBytes, Math.min(payload.length, (i + 1) * maxSegBytes));
+      const f = buildFrame(seg, { compressed, isFile, ecc, charset, multi: { fileId, segIndex: i, segTotal } });
+      const rawS = bytesToSymbols(f, cs.bits);
+      const wireS = rs ? rs.encodeInterleaved(rawS) : rawS;
+      const dRows = Math.ceil((hdrLen + wireS.length) / pageCols);
+      encPages.push({ wireSyms: wireS, cols: pageCols, dataRows: dRows });
+    }
+  }
+  encRenderOpts = { scale, charset, headerStyle, useCal, ecc, rawBytesLen: rawBytes.length, payloadLen: payload.length, compressed };
+  renderEncPage(Math.min(prevPage, encPages.length - 1), false);
 }
 
 document.getElementById('encPick').onclick = () => encFile.click();
@@ -1270,6 +1396,7 @@ const PREF_KEYS = {
   charset: 'qr_char_charset',
   header: 'qr_char_header',
   cal: 'qr_char_cal',
+  split: 'qr_char_split',
   ecc: 'qr_char_ecc',
   cols: 'qr_char_cols',
   scale: 'qr_char_scale',
@@ -1283,6 +1410,8 @@ function loadEncPrefs() {
     if (hd && [...encHeader.options].some(o => o.value === hd)) encHeader.value = hd;
     const cl = localStorage.getItem(PREF_KEYS.cal);
     if (cl === '0' || cl === '1') encCal.checked = cl === '1';
+    const sp = localStorage.getItem(PREF_KEYS.split);
+    if (sp === '0' || sp === '1') encSplit.checked = sp === '1';
     const ec = localStorage.getItem(PREF_KEYS.ecc);
     if (ec && [...encEcc.options].some(o => o.value === ec)) encEcc.value = ec;
     const co = localStorage.getItem(PREF_KEYS.cols);
@@ -1298,6 +1427,7 @@ function saveEncPrefs() {
     localStorage.setItem(PREF_KEYS.charset, encCharset.value);
     localStorage.setItem(PREF_KEYS.header, encHeader.value);
     localStorage.setItem(PREF_KEYS.cal, encCal.checked ? '1' : '0');
+    localStorage.setItem(PREF_KEYS.split, encSplit.checked ? '1' : '0');
     localStorage.setItem(PREF_KEYS.ecc, encEcc.value);
     localStorage.setItem(PREF_KEYS.cols, encCols.value);
     localStorage.setItem(PREF_KEYS.scale, encScale.value);
@@ -1305,24 +1435,56 @@ function saveEncPrefs() {
   } catch {}
 }
 const onEncParamChange = () => { saveEncPrefs(); refreshEncode(); };
-encCharset.onchange = onEncParamChange; encHeader.onchange = onEncParamChange; encCal.onchange = onEncParamChange; encEcc.onchange = onEncParamChange; encCols.onchange = onEncParamChange; encScale.onchange = onEncParamChange; encComp.onchange = onEncParamChange;
+encCharset.onchange = onEncParamChange; encHeader.onchange = onEncParamChange; encCal.onchange = onEncParamChange; encSplit.onchange = onEncParamChange; encEcc.onchange = onEncParamChange; encCols.onchange = onEncParamChange; encScale.onchange = onEncParamChange; encComp.onchange = onEncParamChange;
+encPrevPage.onclick = () => renderEncPage(encPageIdx - 1, false);
+encNextPage.onclick = () => renderEncPage(encPageIdx + 1, false);
 loadEncPrefs();
 refreshEncode();
-encCopyTxt.onclick = async () => { if (encLastTxt) showToast(await copyTextSafe(encLastTxt) ? '已复制编码文本' : '复制失败'); };
+encCopyTxt.onclick = async () => { if (encLastTxt) showToast(await copyTextSafe(encLastTxt) ? '已复制当前帧文本' : '复制失败'); };
 encSavePng.onclick = () => {
   if (encCanvas.classList.contains('hidden')) return;
-  const a = document.createElement('a'); a.download = `${encLastBase}_ch.png`; a.href = encCanvas.toDataURL('image/png'); a.click();
-  showToast(`已下载 ${encLastBase}_ch.png`);
+  const name = encPages.length > 1 ? `${encLastBase}_p${encPageIdx + 1}.png` : `${encLastBase}_ch.png`;
+  const a = document.createElement('a'); a.download = name; a.href = encCanvas.toDataURL('image/png'); a.click();
+  showToast(`已下载 ${name}`);
+};
+encSaveAllPng.onclick = async () => {
+  if (encPages.length <= 1 || !encRenderOpts) return;
+  const savedIdx = encPageIdx;
+  const tmpCanvas = document.createElement('canvas');
+  const { scale, charset, headerStyle, useCal, ecc } = encRenderOpts;
+  for (let i = 0; i < encPages.length; i++) {
+    const pg = encPages[i];
+    renderMatrixToCanvas(tmpCanvas, pg.wireSyms, pg.cols, pg.dataRows, ecc, scale, charset, headerStyle, useCal);
+    const a = document.createElement('a'); a.download = `${encLastBase}_p${i + 1}.png`; a.href = tmpCanvas.toDataURL('image/png'); a.click();
+    await new Promise(r => setTimeout(r, 180));
+  }
+  showToast(`已依次下载全部 ${encPages.length} 帧 PNG`);
+  encPageIdx = savedIdx;
 };
 function toggleZen(on) {
   if (on && encCanvas.classList.contains('hidden')) return;
   document.body.classList.toggle('zen', !!on);
-  if (encCols.value === 'auto') refreshEncode();
-  if (on) showToast('全屏 1:1 固定字格 · 点击/ESC 退出', 1200);
+  if (encCols.value === 'auto' || encSplit.checked) refreshEncode();
+  if (on) showToast(encPages.length > 1 ? `全屏 1:1 · ←/→/滚轮 翻页 (${encPageIdx + 1}/${encPages.length}) · 点击/ESC 退出` : '全屏 1:1 固定字格 · 点击/ESC 退出', 1400);
 }
+let wheelLock = 0;
+document.getElementById('encStage').addEventListener('wheel', e => {
+  if (!document.body.classList.contains('zen') || encPages.length <= 1 || e.ctrlKey) return;
+  const st = e.currentTarget;
+  if (st.scrollHeight > st.clientHeight + 2) return;
+  if (Math.abs(e.deltaY) < 4) return;
+  e.preventDefault();
+  const now = Date.now();
+  if (now - wheelLock < 220) return;
+  const dir = e.deltaY > 0 ? 1 : -1;
+  const next = encPageIdx + dir;
+  if (next < 0 || next >= encPages.length) return;
+  wheelLock = now;
+  renderEncPage(next, true);
+}, { passive: false });
 let resizeTimer = null;
 window.addEventListener('resize', () => {
-  if (encCols.value !== 'auto' || encCanvas.classList.contains('hidden') || !viewEnc.classList.contains('active')) return;
+  if ((encCols.value !== 'auto' && !encSplit.checked) || encCanvas.classList.contains('hidden') || !viewEnc.classList.contains('active')) return;
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(refreshEncode, 120);
 });
@@ -1334,7 +1496,60 @@ const decCanvas = document.getElementById('decCanvas'), decCtx = decCanvas.getCo
 const decDrop = document.getElementById('decDrop'), decPreviewWrap = document.getElementById('decPreviewWrap'), decSide = document.getElementById('decSide');
 const decStatus = document.getElementById('decStatus'), decDl = document.getElementById('decDl'), decCopyBtn = document.getElementById('decCopyBtn');
 const decTextCard = document.getElementById('decTextCard'), decOutput = document.getElementById('decOutput'), decPreviewMeta = document.getElementById('decPreviewMeta');
-let lastDlUrl = null, lastDecText = '';
+const decMultiBox = document.getElementById('decMultiBox'), decMultiTitle = document.getElementById('decMultiTitle'), decMultiId = document.getElementById('decMultiId'), decMultiPills = document.getElementById('decMultiPills');
+let lastDlUrl = null, lastDecText = '', multiSession = null;
+
+function renderMultiProgress() {
+  if (!multiSession) { decMultiBox.classList.add('hidden'); return; }
+  decMultiBox.classList.remove('hidden');
+  decMultiTitle.textContent = `多帧拼合进度（${multiSession.parts.size} / ${multiSession.segTotal}）`;
+  decMultiId.textContent = '0x' + (multiSession.fileId >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  decMultiPills.innerHTML = '';
+  for (let i = 0; i < multiSession.segTotal; i++) {
+    const sp = document.createElement('span');
+    const got = multiSession.parts.has(i);
+    sp.className = got ? 'seg-p got' : 'seg-p';
+    sp.textContent = `${got ? '✓' : '·'} ${i + 1}`;
+    decMultiPills.appendChild(sp);
+  }
+}
+
+async function finishDecodedPayload(fullPayload, { compressed, isFile, res, isMultiDone }) {
+  try {
+    const unpacked = compressed ? await inflateRawBytes(fullPayload) : fullPayload;
+    let fname = 'decoded.txt', fbytes = unpacked;
+    if (isFile) {
+      const nl = new DataView(unpacked.buffer, unpacked.byteOffset, 2).getUint16(0, false);
+      fname = new TextDecoder().decode(unpacked.subarray(2, 2 + nl));
+      fbytes = unpacked.subarray(2 + nl);
+    }
+    if (lastDlUrl) URL.revokeObjectURL(lastDlUrl);
+    lastDlUrl = URL.createObjectURL(new Blob([fbytes]));
+    decDl.href = lastDlUrl; decDl.download = fname; decDl.classList.remove('hidden');
+
+    decStatus.className = res.rsFixed > 0 ? 'pill warn' : 'pill ok';
+    const mTag = isMultiDone ? ` · 共 ${res.multi.segTotal} 帧拼合` : '';
+    decStatus.textContent = `解码成功${mTag} · ${isFile ? fname : '纯文本'} · ${res.timeMs.toFixed(0)}ms${res.rsFixed > 0 ? ` · RS 修复 ${res.rsFixed} 字` : ''}`;
+    document.getElementById('rState').textContent = isMultiDone ? `拼合完成（${res.multi.segTotal} 帧 · CRC32 通过）` : '成功（CRC32 通过）';
+    document.getElementById('rState').style.color = 'var(--green)';
+    document.getElementById('rName').textContent = isFile ? fname : '纯文本';
+    document.getElementById('rSize').textContent = `${fmtBytes(fbytes.length)} (${fbytes.length.toLocaleString()} B)`;
+    document.getElementById('rComp').textContent = compressed ? `已压缩 (${fmtBytes(fullPayload.length)})` : '未压缩';
+
+    if (!isFile || isProbablyUtf8Text(fbytes)) {
+      lastDecText = new TextDecoder().decode(fbytes);
+      decOutput.value = lastDecText;
+      decTextCard.classList.remove('hidden');
+      decPreviewMeta.textContent = `${lastDecText.length.toLocaleString()} 字符`;
+      decCopyBtn.disabled = false;
+    } else {
+      lastDecText = ''; decTextCard.classList.add('hidden'); decCopyBtn.disabled = true;
+    }
+    if (isFile) decDl.click();
+  } catch (err) {
+    decStatus.className = 'pill err'; decStatus.textContent = `解包失败: ${err.message}`;
+  }
+}
 
 function handleDecodeImage(file) {
   if (!file || !file.type.startsWith('image/')) return;
@@ -1362,59 +1577,71 @@ function handleDecodeImage(file) {
       ['rName','rSize','rEcc','rComp'].forEach(id => document.getElementById(id).textContent = '-');
       document.getElementById('rSpec').textContent = res.meta ? `${res.meta.cols}×${res.meta.dataRows} (${res.meta.wireSymLen}字)` : '-';
       document.getElementById('rConf').textContent = res.avgConf ? `${(res.avgConf*100).toFixed(1)}% / 最低 ${(res.minConf*100).toFixed(1)}%` : '-';
-      decDl.classList.add('hidden'); decTextCard.classList.add('hidden'); decCopyBtn.disabled = true; lastDecText = '';
+      if (!multiSession) { decDl.classList.add('hidden'); decTextCard.classList.add('hidden'); decCopyBtn.disabled = true; lastDecText = ''; }
       return;
     }
 
-    try {
-      const unpacked = res.compressed ? await inflateRawBytes(res.payload) : res.payload;
-      let fname = 'decoded.txt', fbytes = unpacked;
-      if (res.isFile) {
-        const nl = new DataView(unpacked.buffer, unpacked.byteOffset, 2).getUint16(0, false);
-        fname = new TextDecoder().decode(unpacked.subarray(2, 2 + nl));
-        fbytes = unpacked.subarray(2 + nl);
-      }
-      if (lastDlUrl) URL.revokeObjectURL(lastDlUrl);
-      lastDlUrl = URL.createObjectURL(new Blob([fbytes]));
-      decDl.href = lastDlUrl; decDl.download = fname; decDl.classList.remove('hidden');
+    const hdrLabel = res.meta.headerStyle === 'text' ? '文本头' : '条码头';
+    const calLabel = res.meta.cal ? `${res.calCopies}组校准` : '自校准';
+    document.getElementById('rSpec').textContent = `${res.meta.mode === 'b64' ? '64字' : '32字'} · ${hdrLabel} · ${res.meta.cols}×${res.meta.dataRows} (${res.meta.wireSymLen}字 · ${calLabel})`;
+    document.getElementById('rConf').textContent = `均 ${(res.avgConf*100).toFixed(1)}% / 低 ${(res.minConf*100).toFixed(1)}%`;
+    const rEcc = document.getElementById('rEcc');
+    if (res.meta.ecc === 'none') { rEcc.textContent = '仅检错（无 RS）'; rEcc.style.color = 'var(--text-3)'; }
+    else { rEcc.textContent = res.rsFixed > 0 ? `${res.rsSpec} 修复 ${res.rsFixed} 字` : `${res.rsSpec} 0 误码`; rEcc.style.color = res.rsFixed > 0 ? 'var(--amber)' : 'var(--green)'; }
 
-      decStatus.className = res.rsFixed > 0 ? 'pill warn' : 'pill ok';
-      decStatus.textContent = `解码成功 · ${res.isFile ? fname : '纯文本'} · ${res.timeMs.toFixed(0)}ms${res.rsFixed > 0 ? ` · RS 修复 ${res.rsFixed} 字` : ''}`;
-      document.getElementById('rState').textContent = '成功（CRC32 通过）';
-      document.getElementById('rState').style.color = 'var(--green)';
-      document.getElementById('rName').textContent = res.isFile ? fname : '纯文本';
-      document.getElementById('rSize').textContent = `${fmtBytes(fbytes.length)} (${fbytes.length.toLocaleString()} B)`;
-      const hdrLabel = res.meta.headerStyle === 'text' ? '文本头' : '条码头';
-      const calLabel = res.meta.cal ? `${res.calCopies}组校准` : '自校准';
-      document.getElementById('rSpec').textContent = `${res.meta.mode === 'b64' ? '64字' : '32字'} · ${hdrLabel} · ${res.meta.cols}×${res.meta.dataRows} (${res.meta.wireSymLen}字 · ${calLabel})`;
-      document.getElementById('rConf').textContent = `均 ${(res.avgConf*100).toFixed(1)}% / 低 ${(res.minConf*100).toFixed(1)}%`;
-      const rEcc = document.getElementById('rEcc');
-      if (res.meta.ecc === 'none') { rEcc.textContent = '仅检错（无 RS）'; rEcc.style.color = 'var(--text-3)'; }
-      else { rEcc.textContent = res.rsFixed > 0 ? `${res.rsSpec} 修复 ${res.rsFixed} 字` : `${res.rsSpec} 0 误码`; rEcc.style.color = res.rsFixed > 0 ? 'var(--amber)' : 'var(--green)'; }
-      document.getElementById('rComp').textContent = res.compressed ? `已压缩 (${fmtBytes(res.payload.length)})` : '未压缩';
-
-      if (!res.isFile || isProbablyUtf8Text(fbytes)) {
-        lastDecText = new TextDecoder().decode(fbytes);
-        decOutput.value = lastDecText;
-        decTextCard.classList.remove('hidden');
-        decPreviewMeta.textContent = `${lastDecText.length.toLocaleString()} 字符`;
-        decCopyBtn.disabled = false;
-      } else {
-        lastDecText = ''; decTextCard.classList.add('hidden'); decCopyBtn.disabled = true;
+    if (res.multi) {
+      const { fileId, segIndex, segTotal } = res.multi;
+      let switched = false;
+      if (!multiSession || multiSession.fileId !== fileId || multiSession.segTotal !== segTotal) {
+        switched = !!multiSession;
+        multiSession = { fileId, segTotal, compressed: res.compressed, isFile: res.isFile, parts: new Map() };
       }
-      if (res.isFile) decDl.click();
-    } catch (err) {
-      decStatus.className = 'pill err'; decStatus.textContent = `解包失败: ${err.message}`;
+      const dup = multiSession.parts.has(segIndex);
+      multiSession.parts.set(segIndex, res.payload.slice());
+      renderMultiProgress();
+      if (multiSession.parts.size < segTotal) {
+        const missing = segTotal - multiSession.parts.size;
+        decStatus.className = dup ? 'pill warn' : 'pill ok';
+        decStatus.textContent = `${switched ? '已切换新任务 · ' : ''}第 ${segIndex + 1}/${segTotal} 帧${dup ? '（重复忽略）' : '已接收'} · 还差 ${missing} 帧`;
+        document.getElementById('rState').textContent = `等待其余 ${missing} 帧`;
+        document.getElementById('rState').style.color = 'var(--amber)';
+        document.getElementById('rName').textContent = res.isFile ? '多帧文件中…' : '多帧文本中…';
+        document.getElementById('rSize').textContent = `已收 ${multiSession.parts.size}/${segTotal} 帧`;
+        document.getElementById('rComp').textContent = res.compressed ? '已压缩' : '未压缩';
+        decDl.classList.add('hidden'); decTextCard.classList.add('hidden'); decCopyBtn.disabled = true; lastDecText = '';
+        return;
+      }
+      let totalLen = 0;
+      for (let i = 0; i < segTotal; i++) totalLen += multiSession.parts.get(i).length;
+      const merged = new Uint8Array(totalLen);
+      let off = 0;
+      for (let i = 0; i < segTotal; i++) { const part = multiSession.parts.get(i); merged.set(part, off); off += part.length; }
+      if (crc32(merged) !== fileId) {
+        decStatus.className = 'pill err'; decStatus.textContent = '分段拼合后整文件 CRC32 不匹配';
+        return;
+      }
+      await finishDecodedPayload(merged, { compressed: multiSession.compressed, isFile: multiSession.isFile, res, isMultiDone: true });
+      return;
     }
+
+    multiSession = null;
+    renderMultiProgress();
+    await finishDecodedPayload(res.payload, { compressed: res.compressed, isFile: res.isFile, res, isMultiDone: false });
   };
   img.src = url;
 }
+
+document.getElementById('decMultiReset').onclick = () => {
+  multiSession = null; renderMultiProgress();
+  decStatus.className = 'pill'; decStatus.textContent = '已清空分段缓存，请重新粘贴截图';
+};
 
 document.getElementById('decPick').onclick = () => document.getElementById('decFile').click();
 decDrop.onclick = () => document.getElementById('decFile').click();
 document.getElementById('decFile').onchange = e => { handleDecodeImage(e.target.files[0]); e.target.value = ''; };
 document.getElementById('decCopyBtn').onclick = async () => { if (lastDecText) showToast(await copyTextSafe(lastDecText) ? '已复制还原文本' : '复制失败'); };
 document.getElementById('decClear').onclick = () => {
+  multiSession = null; renderMultiProgress();
   decDrop.classList.remove('hidden'); decPreviewWrap.classList.add('hidden'); decSide.classList.add('hidden');
   decDl.classList.add('hidden'); decCopyBtn.disabled = true; lastDecText = '';
   decStatus.className = 'pill'; decStatus.textContent = '等待截图（任意页面按 Ctrl+V 直接粘贴解码）';
@@ -1449,6 +1676,13 @@ document.addEventListener('keydown', e => {
   const editing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT';
   if (e.key === 'Escape' && document.body.classList.contains('zen')) toggleZen(false);
   else if ((e.key === 'f' || e.key === 'F') && !editing && viewEnc.classList.contains('active') && !encCanvas.classList.contains('hidden')) toggleZen(!document.body.classList.contains('zen'));
+  else if (!editing && viewEnc.classList.contains('active') && encPages.length > 1) {
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === ' ' && document.body.classList.contains('zen'))) {
+      e.preventDefault(); renderEncPage(encPageIdx + 1, document.body.classList.contains('zen'));
+    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+      e.preventDefault(); renderEncPage(encPageIdx - 1, document.body.classList.contains('zen'));
+    }
+  }
 });
 </script>
 </body>

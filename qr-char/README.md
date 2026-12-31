@@ -32,6 +32,9 @@ node server.js -t "需要编码的文本内容"
 
 # 纯净纯文本外观（去条码 + 去 0123...Z 校准行）
 node server.js <文件路径> --charset b64 --header text --no-cal --scale 1
+
+# 多帧分段输出（每帧最多 60 行，自动生成 _p1.png / _p2.png ...）
+node server.js <大文件路径> --charset b64 --cols 211 --max-rows 60 --scale 1
 ```
 
 ### 方式三：纯浏览器离线操作

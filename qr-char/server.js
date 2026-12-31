@@ -23,6 +23,7 @@ const CFG = {
   cal: true,
   ecc: 'light',
   cols: 'auto',
+  maxRows: 0,
   scale: 2,
   compress: true,
   exportTxt: true,
@@ -32,12 +33,13 @@ const CFG = {
 };
 
 // === 协议常量（与 char-tool.html 保持 100% 一致） ===
-// 帧头 11B: [0..1] MAGIC('QM' 0x51,0x4D) | [2] flags(bit0=comp, bit1=isFile, bit2..3=ecc, bit4=b64) | [3..6] payloadLen BE | [7..10] crc32 BE
+// 单帧头 11B: [0..1] MAGIC('QM' 0x51,0x4D) | [2] flags(bit0=comp, bit1=isFile, bit2..3=ecc, bit4=b64, bit5=multi) | [3..6] payloadLen BE | [7..10] crc32 BE
+// 多帧头 17B: 上述 11B + [11..14] fileId(整载荷CRC32) | [15] segIndex(0..254) | [16] segTotal(2..255)
 // 元信息 48bit = magic(6b: 0x2b/0x2c 有校准行, 0x2d/0x2e 无校准行) | cols(8b) | dataRows(8b) | wireSymLen(16b) | ecc(2b) | crc8(8b)
 //   header='bar':  放在顶部黑白条码行（50等宽块 = 1白护边 + 48bit + 1白护边）
 //   header='text': 去掉黑白条码行与分隔黑条，直接编成开头 10字(b32)/8字(b64) 普通字符
-const MAGIC_0 = 0x51, MAGIC_1 = 0x4d, HDR_SIZE = 11;
-const FLAG_COMP = 0x01, FLAG_FILE = 0x02, FLAG_B64 = 0x10;
+const MAGIC_0 = 0x51, MAGIC_1 = 0x4d, HDR_SIZE = 11, MULTI_HDR_SIZE = 17;
+const FLAG_COMP = 0x01, FLAG_FILE = 0x02, FLAG_B64 = 0x10, FLAG_MULTI = 0x20;
 const ECC_FLAGS = { none: 0x00, light: 0x04, medium: 0x08 };
 const ECC_IDS = { none: 0, light: 1, medium: 2 };
 const ECC_META = {
@@ -205,19 +207,33 @@ function bytesToSymbols(bytes, bits) {
   return syms;
 }
 
-function buildFrame(payload, { compressed, isFile, ecc, charset = 'b32' }) {
-  const hdr = new Uint8Array(HDR_SIZE);
+function buildFrame(payload, { compressed, isFile, ecc, charset = 'b32', multi = null }) {
+  const isMulti = !!(multi && multi.segTotal >= 2);
+  const hdrSz = isMulti ? MULTI_HDR_SIZE : HDR_SIZE;
+  const hdr = new Uint8Array(hdrSz);
   const hv = new DataView(hdr.buffer);
   hdr[0] = MAGIC_0; hdr[1] = MAGIC_1;
-  hdr[2] = (compressed ? FLAG_COMP : 0) | (isFile ? FLAG_FILE : 0) | ECC_FLAGS[ecc] | (charset === 'b64' ? FLAG_B64 : 0);
+  hdr[2] = (compressed ? FLAG_COMP : 0) | (isFile ? FLAG_FILE : 0) | ECC_FLAGS[ecc] | (charset === 'b64' ? FLAG_B64 : 0) | (isMulti ? FLAG_MULTI : 0);
   hv.setUint32(3, payload.length, false);
   hv.setUint32(7, 0, false);
-  const crcBuf = new Uint8Array(HDR_SIZE + payload.length);
-  crcBuf.set(hdr, 0); crcBuf.set(payload, HDR_SIZE);
+  if (isMulti) {
+    hv.setUint32(11, multi.fileId >>> 0, false);
+    hdr[15] = multi.segIndex & 0xff;
+    hdr[16] = multi.segTotal & 0xff;
+  }
+  const crcBuf = new Uint8Array(hdrSz + payload.length);
+  crcBuf.set(hdr, 0); crcBuf.set(payload, hdrSz);
   hv.setUint32(7, crc32(crcBuf), false);
-  const frame = new Uint8Array(HDR_SIZE + payload.length);
-  frame.set(hdr, 0); frame.set(payload, HDR_SIZE);
+  const frame = new Uint8Array(hdrSz + payload.length);
+  frame.set(hdr, 0); frame.set(payload, hdrSz);
   return frame;
+}
+
+function maxRawSymsForWire(maxWire, rs) {
+  if (!rs) return maxWire;
+  const fullBlocks = Math.floor(maxWire / rs.fieldMax);
+  const rem = maxWire % rs.fieldMax;
+  return fullBlocks * rs.maxData + (rem > rs.nsym ? rem - rs.nsym : 0);
 }
 
 function buildMetaBits(cols, dataRows, wireSymLen, ecc, charset = 'b32', useCal = true) {
@@ -385,7 +401,7 @@ function resolveOutPath(outCfg, autoName) {
 
 function main() {
   const args = process.argv.slice(2);
-  let inputArg = '', outOverride = '', textArg = null, charsetOpt = String(CFG.charset || 'b32').toLowerCase(), headerOpt = String(CFG.header || 'bar').toLowerCase(), calOpt = CFG.cal !== false, eccOpt = CFG.ecc, colsOpt = CFG.cols, scaleOpt = CFG.scale;
+  let inputArg = '', outOverride = '', textArg = null, charsetOpt = String(CFG.charset || 'b32').toLowerCase(), headerOpt = String(CFG.header || 'bar').toLowerCase(), calOpt = CFG.cal !== false, eccOpt = CFG.ecc, colsOpt = CFG.cols, maxRowsOpt = Math.max(0, Math.floor(Number(CFG.maxRows) || 0)), scaleOpt = CFG.scale;
   let compOpt = !!CFG.compress, exportTxtOpt = CFG.exportTxt !== false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -396,6 +412,7 @@ function main() {
     else if (a === '--no-cal') calOpt = false;
     else if (a === '--ecc' && args[i + 1]) eccOpt = args[++i].toLowerCase();
     else if (a === '--cols' && args[i + 1]) colsOpt = args[++i];
+    else if (a === '--max-rows' && args[i + 1]) maxRowsOpt = Math.max(0, Math.floor(Number(args[++i]) || 0));
     else if (a === '--scale' && args[i + 1]) scaleOpt = Number(args[++i]);
     else if (a === '--no-comp') compOpt = false;
     else if (a === '--no-txt') exportTxtOpt = false;
@@ -403,7 +420,7 @@ function main() {
       console.log('用法:');
       console.log('  编码文件: node server.js <文件路径> [-o <输出PNG路径>]');
       console.log('  编码文本: node server.js -t "<文本内容>" [-o <输出PNG路径>]');
-      console.log('可选参数: --charset b32|b64   --header bar|text   --no-cal   --ecc none|light|medium   --cols auto|<32..255>   --scale 1|2|3   --no-comp   --no-txt');
+      console.log('可选参数: --charset b32|b64   --header bar|text   --no-cal   --ecc none|light|medium   --cols auto|<32..255>   --max-rows <N>   --scale 1|2|3   --no-comp   --no-txt');
       process.exit(0);
     } else if (!inputArg) inputArg = a;
   }
@@ -447,48 +464,84 @@ function main() {
     if (comp.length < packed.length) { payload = new Uint8Array(comp); compressed = true; }
   }
 
-  const frame = buildFrame(payload, { compressed, isFile, ecc: eccOpt, charset: cs.id });
-  const rawSyms = bytesToSymbols(frame, cs.bits);
   const rs = eccOpt !== 'none' ? RS_MODES[cs.id][eccOpt] : null;
-  const wireSyms = rs ? rs.encodeInterleaved(rawSyms) : rawSyms;
-  if (wireSyms.length > 65025) {
-    console.error(`错误: 编码后 ${wireSyms.length} 字符超出单帧上限 (65,025 字符)，请换用 ../qr-single/ 或 ../qr/`);
-    process.exit(1);
-  }
-
   const hdrLen = headerOpt === 'text' ? cs.hdrLen : 0;
-  const cols = pickCols(wireSyms.length + hdrLen, colsOpt);
-  const dataRows = Math.ceil((hdrLen + wireSyms.length) / cols);
-  if (dataRows > 255) {
-    console.error(`错误: 行数 ${dataRows} 超过 255，请增大 --cols`);
-    process.exit(1);
-  }
+  const singleFrame = buildFrame(payload, { compressed, isFile, ecc: eccOpt, charset: cs.id });
+  const singleRaw = bytesToSymbols(singleFrame, cs.bits);
+  const singleWire = rs ? rs.encodeInterleaved(singleRaw) : singleRaw;
+  const singleCols = pickCols(singleWire.length + hdrLen, colsOpt);
+  const singleRows = Math.ceil((hdrLen + singleWire.length) / singleCols);
+  const needSplit = singleWire.length > 65025 || singleRows > 255 || (maxRowsOpt > 0 && singleRows > maxRowsOpt);
 
-  const { png, pw, ph, calCopies, calRows } = renderMatrixPNG(wireSyms, cols, dataRows, eccOpt, scaleOpt, cs.id, headerOpt, calOpt);
-  const autoName = CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}.${cols}x${dataRows}_ch.png` : `${baseName}_ch.png`;
-  const outPath = resolveOutPath(outOverride || CFG.output || '', autoName);
-  fs.writeFileSync(outPath, png);
-
-  let txtPath = '';
-  if (exportTxtOpt) {
-    const txtName = CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}_ch.txt` : `${baseName}_ch.txt`;
-    txtPath = path.join(path.dirname(outPath), txtName);
-    const str = Array.from(wireSyms, v => cs.alpha[v]).join('');
-    const lines = [];
-    for (let i = 0; i < str.length; i += cols) lines.push(str.slice(i, i + cols));
-    fs.writeFileSync(txtPath, lines.join('\n'), 'utf8');
+  let pages;
+  if (!needSplit) {
+    pages = [{ wireSyms: singleWire, cols: singleCols, dataRows: singleRows }];
+  } else {
+    const pageCols = pickCols(Math.min(singleWire.length + hdrLen, 65025), colsOpt);
+    const maxDataRows = Math.max(1, Math.min(255, maxRowsOpt > 0 ? maxRowsOpt : 255));
+    const maxWire = Math.max(1, Math.min(65025, maxDataRows * pageCols) - hdrLen);
+    const maxSegBytes = Math.floor((maxRawSymsForWire(maxWire, rs) * cs.bits) / 8) - MULTI_HDR_SIZE;
+    if (maxSegBytes < 16) {
+      console.error('错误: --max-rows 太小，无法容纳多帧头与纠错码');
+      process.exit(1);
+    }
+    const segTotal = Math.ceil(payload.length / maxSegBytes);
+    if (segTotal > 255) {
+      console.error(`错误: 需要 ${segTotal} 帧（上限 255），请增大 --cols / --max-rows 或换用喷泉码`);
+      process.exit(1);
+    }
+    const fileId = crc32(payload);
+    pages = [];
+    for (let i = 0; i < segTotal; i++) {
+      const seg = payload.subarray(i * maxSegBytes, Math.min(payload.length, (i + 1) * maxSegBytes));
+      const f = buildFrame(seg, { compressed, isFile, ecc: eccOpt, charset: cs.id, multi: { fileId, segIndex: i, segTotal } });
+      const rawS = bytesToSymbols(f, cs.bits);
+      const wireS = rs ? rs.encodeInterleaved(rawS) : rawS;
+      const dRows = Math.ceil((hdrLen + wireS.length) / pageCols);
+      pages.push({ wireSyms: wireS, cols: pageCols, dataRows: dRows });
+    }
   }
 
   const ratio = rawBytes.length > 0 ? ` (${((payload.length / rawBytes.length) * 100).toFixed(1)}%)` : '';
+  const calDesc = (cCopies, cRows) => calOpt ? `顶部 ${cCopies} 组校准${cRows > 1 ? ` / ${cRows} 行` : ''}` : '无校准行（内置字模+自校准）';
   console.log('生成成功:');
   console.log(`  输入来源: ${labelName} (${fmtBytes(rawBytes.length)})`);
   console.log(`  载荷大小: ${fmtBytes(payload.length)} (${compressed ? 'deflate-raw 压缩' + ratio : '未压缩'})`);
-  const calDesc = calOpt ? `顶部 ${calCopies} 组校准${calRows > 1 ? ` / ${calRows} 行` : ''}` : '无校准行（内置字模+自校准）';
-  console.log(`  编码参数: ${cs.label} · ${headerOpt === 'text' ? '纯文本头' : '条码头'} · ${ECC_META[eccOpt].label}${rs ? ' · ' + rs.spec : ''}`);
-  console.log(`  矩阵规格: ${cols} 列 × ${dataRows} 行（共 ${wireSyms.length.toLocaleString()} 字 · ${calDesc}）`);
-  console.log(`  图片尺寸: ${pw}×${ph}px (scale=${Math.max(1, Math.min(6, Math.floor(Number(scaleOpt) || 2)))})`);
-  console.log(`  输出 PNG: ${outPath} (${fmtBytes(png.length)})`);
-  if (txtPath) console.log(`  输出 TXT: ${txtPath}`);
+  console.log(`  编码参数: ${cs.label} · ${headerOpt === 'text' ? '纯文本头' : '条码头'} · ${ECC_META[eccOpt].label}${rs ? ' · ' + rs.spec : ''}${pages.length > 1 ? ` · 共 ${pages.length} 帧分段` : ''}`);
+
+  for (let i = 0; i < pages.length; i++) {
+    const pg = pages[i];
+    const { png, pw, ph, calCopies, calRows } = renderMatrixPNG(pg.wireSyms, pg.cols, pg.dataRows, eccOpt, scaleOpt, cs.id, headerOpt, calOpt);
+    let outPath;
+    if (pages.length === 1) {
+      const autoName = CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}.${pg.cols}x${pg.dataRows}_ch.png` : `${baseName}_ch.png`;
+      outPath = resolveOutPath(outOverride || CFG.output || '', autoName);
+    } else if (outOverride && path.extname(outOverride)) {
+      const dir = path.dirname(path.resolve(outOverride));
+      const ext = path.extname(outOverride);
+      const stem = path.basename(outOverride, ext);
+      fs.mkdirSync(dir, { recursive: true });
+      outPath = path.join(dir, `${stem}_p${i + 1}${ext}`);
+    } else {
+      const autoName = CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}_p${i + 1}.png` : `${baseName}_p${i + 1}.png`;
+      outPath = resolveOutPath(outOverride || CFG.output || '', autoName);
+    }
+    fs.writeFileSync(outPath, png);
+    let txtNote = '';
+    if (exportTxtOpt) {
+      const txtName = pages.length === 1
+        ? (CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}_ch.txt` : `${baseName}_ch.txt`)
+        : `${baseName}_p${i + 1}.txt`;
+      const txtPath = path.join(path.dirname(outPath), txtName);
+      const str = Array.from(pg.wireSyms, v => cs.alpha[v]).join('');
+      const lines = [];
+      for (let k = 0; k < str.length; k += pg.cols) lines.push(str.slice(k, k + pg.cols));
+      fs.writeFileSync(txtPath, lines.join('\n'), 'utf8');
+      txtNote = ` | TXT: ${txtPath}`;
+    }
+    const pTag = pages.length > 1 ? `[${i + 1}/${pages.length}] ` : '';
+    console.log(`  ${pTag}${pg.cols}×${pg.dataRows} (${pg.wireSyms.length.toLocaleString()}字 · ${calDesc(calCopies, calRows)}) · ${pw}×${ph}px -> ${outPath} (${fmtBytes(png.length)})${txtNote}`);
+  }
 }
 
 main();
