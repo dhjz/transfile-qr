@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>离线可视化数据传输工具箱 · 总览</title>
+<style>
+:root {
+  --bg: #f3f5f9;
+  --surface: #ffffff;
+  --surface-sub: #f8fafc;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text: #0f172a;
+  --text-2: #475569;
+  --text-3: #64748b;
+  --accent: #0d9488;
+  --accent-hover: #0f766e;
+  --accent-soft: #f0fdfa;
+  --green: #16a34a;
+  --green-soft: #f0fdf4;
+  --amber: #d97706;
+  --amber-soft: #fffbeb;
+  --indigo: #4f46e5;
+  --indigo-soft: #eef2ff;
+  --shadow-sm: 0 1px 2px rgba(15,23,42,.05);
+  --shadow-md: 0 8px 24px -6px rgba(15,23,42,.08);
+  --mono: "Consolas", "SFMono-Regular", ui-monospace, monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+.topbar {
+  position: sticky; top: 0; z-index: 10;
+  height: 54px; padding: 0 24px;
+  background: rgba(255,255,255,.92); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+.brand-mark {
+  width: 28px; height: 28px; border-radius: 8px;
+  background: var(--accent); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 12px; font-weight: 700;
+}
+.top-links { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-3); }
+.top-links a {
+  color: var(--text-2); text-decoration: none;
+  padding: 5px 10px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--surface); transition: all .15s;
+}
+.top-links a:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+.wrap { max-width: 1120px; margin: 0 auto; padding: 26px 22px 48px; }
+
+.hero {
+  background: linear-gradient(135deg, #ffffff 0%, #f0fdfa 100%);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px 26px;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 24px;
+}
+.hero h1 { margin: 0 0 8px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+.hero p { margin: 0 0 14px; font-size: 14px; color: var(--text-2); max-width: 780px; }
+.hero-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600;
+  background: var(--surface); border: 1px solid var(--border); color: var(--text-2);
+}
+.badge.teal { background: var(--accent-soft); border-color: #99f6e4; color: var(--accent-hover); }
+.badge.green { background: var(--green-soft); border-color: #bbf7d0; color: var(--green); }
+.badge.amber { background: var(--amber-soft); border-color: #fde68a; color: var(--amber); }
+.badge.indigo { background: var(--indigo-soft); border-color: #c7d2fe; color: var(--indigo); }
+
+.sec-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  margin: 26px 0 12px;
+}
+.sec-head h2 { margin: 0; font-size: 15.5px; font-weight: 700; }
+.sec-head span { font-size: 12.5px; color: var(--text-3); }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 760px) { .grid { grid-template-columns: 1fr; } .topbar { padding: 0 14px; } .wrap { padding: 18px 14px 36px; } }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 18px 15px;
+  box-shadow: var(--shadow-sm);
+  display: flex; flex-direction: column; gap: 10px;
+  transition: transform .15s, box-shadow .15s, border-color .15s;
+}
+.card:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); border-color: var(--border-strong); }
+.card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.card-title-row { display: flex; align-items: center; gap: 10px; }
+.icon {
+  width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 12px; font-weight: 700; color: #fff;
+}
+.icon.teal { background: #0d9488; }
+.icon.blue { background: #0284c7; }
+.icon.emerald { background: #059669; }
+.icon.indigo { background: #4f46e5; }
+.icon.slate { background: #475569; }
+.card h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.card .sub { font-size: 11.5px; color: var(--text-3); font-family: var(--mono); margin-top: 1px; }
+.card p { margin: 0; font-size: 13px; color: var(--text-2); flex: 1; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag {
+  font-size: 11.5px; padding: 2px 8px; border-radius: 6px;
+  background: var(--surface-sub); border: 1px solid var(--border); color: var(--text-2);
+  font-family: var(--mono);
+}
+.card-foot {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  padding-top: 10px; border-top: 1px solid var(--border);
+}
+.btn-go {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 13px; border-radius: 8px;
+  background: var(--accent); color: #fff; text-decoration: none;
+  font-size: 12.5px; font-weight: 600; transition: background .15s;
+}
+.btn-go:hover { background: var(--accent-hover); }
+.btn-go.ghost {
+  background: var(--surface-sub); color: var(--text); border: 1px solid var(--border-strong);
+}
+.btn-go.ghost:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.meta-links { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11.5px; font-family: var(--mono); }
+.meta-links a { color: var(--text-3); text-decoration: none; }
+.meta-links a:hover { color: var(--accent); text-decoration: underline; }
+
+.table-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: auto;
+  box-shadow: var(--shadow-sm);
+}
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--border); }
+th { background: var(--surface-sub); font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td a { color: var(--accent); text-decoration: none; font-family: var(--mono); font-size: 12.5px; }
+td a:hover { text-decoration: underline; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.note {
+  margin-top: 12px; padding: 10px 14px;
+  background: var(--amber-soft); border: 1px solid #fde68a; border-radius: 10px;
+  font-size: 12.5px; color: #92400e;
+}
+.note code { font-family: var(--mono); background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 4px; }
+footer { margin-top: 28px; text-align: center; font-size: 12px; color: var(--text-3); }
+footer a { color: var(--text-2); text-decoration: none; }
+footer a:hover { color: var(--accent); text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">QR</span>
+    <span>离线可视化数据传输工具箱</span>
+  </div>
+  <div class="top-links">
+    <a href="./README.md">项目说明 README.md</a>
+    <a href="./qr-char/char-tool.html">推荐: 字符矩阵</a>
+    <a href="./qr-single/matrix-tool.html">彩色矩阵</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>零依赖 · 纯离线 · 单向可视化文件传输</h1>
+    <p>
+      面向内网 / 远程桌面 / 屏幕隔离环境的文件与文本传输方案集合。涵盖
+      <strong>黑框自校准字符矩阵（免 OCR 零漏字）</strong>、
+      <strong>单帧彩色像素矩阵</strong>、
+      <strong>OCR 友好英数字 / 256 汉字文本编码</strong>，以及
+      <strong>动态喷泉码（LT Code）大文件传输</strong>。所有 HTML 工具均可直接双击打开离线使用。
+    </p>
+    <div class="hero-badges">
+      <span class="badge teal">纯前端单文件 HTML</span>
+      <span class="badge green">CRC32 + Reed-Solomon 纠错</span>
+      <span class="badge indigo">deflate-raw 自动压缩</span>
+      <span class="badge amber">Node.js CLI 零外部依赖</span>
+    </div>
+  </section>
+
+  <div class="sec-head">
+    <h2>单帧 / 截图 / OCR 离线工具（推荐直接打开）</h2>
+    <span>无需启动服务，双击或点击卡片即可跳转使用</span>
+  </div>
+
+  <section class="grid">
+    <article class="card">
+      <div class="card-top">
+        <div class="card-title-row">
+          <span class="icon teal">B64</span>
+          <div>
+            <h3>黑框自校准字符矩阵</h3>
+            <div class="sub">qr-char/char-tool.html</div>
+          </div>
+        </div>
+        <span class="badge teal">主力推荐</span>
+      </div>
+      <p>
+        自定义 <code>7×9</code> 点阵字库（支持 <strong>32字 Base32</strong> / <strong>64字 含小写+符号 +20%</strong>）、
+        可选 <code>2px</code> 细条码头或<strong>纯文本隐蔽头</strong>、可选隐藏校准行、固定字格随屏宽动态列数、
+        <strong>多帧按屏分页（←/→/滚轮翻页）</strong>，接收端任意顺序 <code>Ctrl+V</code> 粘贴截图自动拼合，彻底消灭 OCR 漏字。
+      </p>
+      <div class="tags">
+        <span class="tag">0 漏字</span>
+        <span class="tag">32/64字</span>
+        <span class="tag">GF(32/64) RS</span>
+        <span class="tag">多帧自动拼合</span>
+        <span class="tag">localStorage</span>
+      </div>
+      <div class="card-foot">
+        <a class="btn-go" href="./qr-char/char-tool.html">打开工具 →</a>
+        <div class="meta-links">
+          <a href="./qr-char/README.md">README</a>
+          <a href="./qr-char/config.js">config.js</a>
+          <a href="./qr-char/server.js">server.js</a>
+        </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-top">
+        <div class="card-title-row">
+          <span class="icon blue">8C</span>
+          <div>
+            <h3>单帧宽屏彩色矩阵</h3>
+            <div class="sub">qr-single/matrix-tool.html</div>
+          </div>
+        </div>
+        <span class="badge green">最高密度</span>
+      </div>
+      <p>
+        基于 <strong>8 / 16 / 64 色</strong>高密度像素方块与 <code>RS(255,223)</code> 纠错，单帧压缩载荷最高可达
+        <strong>105.2 KB</strong>。支持直接输入文本或拖入文件生成矩阵图，<code>Ctrl+V</code> 粘贴截图自动定位偏色校准还原。
+      </p>
+      <div class="tags">
+        <span class="tag">8/16/64色</span>
+        <span class="tag">RS(255,223)</span>
+        <span class="tag">单帧 105KB</span>
+        <span class="tag">偏色校准</span>
+      </div>
+      <div class="card-foot">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="btn-go" href="./qr-single/matrix-tool.html">打开工具 →</a>
+          <a class="btn-go ghost" href="./qr-single/matrix-tool.64.html">64色版</a>
+        </div>
+        <div class="meta-links">
+          <a href="./qr-single/README.md">README</a>
+          <a href="./qr-single/config.js">config.js</a>
+          <a href="./qr-single/server.js">server.js</a>
+        </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-top">
+        <div class="card-title-row">
+          <span class="icon emerald">汉</span>
+          <div>
+            <h3>256 汉字字典文本编码</h3>
+            <div class="sub">qr-base-cn/cn-tool.html</div>
+          </div>
+        </div>
+        <span class="badge">传统 OCR 友好</span>
+      </div>
+      <p>
+        精选 <strong>256 个 4~10 画零形近冲突简体字</strong>（<code>1 字 = 1 字节</code>），内置 <strong>194 条</strong>形近/繁体归一替换，
+        支持 <code>GF(256)</code> RS 纠错、字表/异常行号弹窗、视口内全屏参数调节及 CLI 导出独立可调 <code>.html</code>。
+      </p>
+      <div class="tags">
+        <span class="tag">1字=1字节</span>
+        <span class="tag">194形近归一</span>
+        <span class="tag">RS(255,223/205)</span>
+        <span class="tag">导出可调HTML</span>
+      </div>
+      <div class="card-foot">
+        <a class="btn-go" href="./qr-base-cn/cn-tool.html">打开工具 →</a>
+        <div class="meta-links">
+          <a href="./qr-base-cn/README.md">README</a>
+          <a href="./qr-base-cn/config.js">config.js</a>
+          <a href="./qr-base-cn/server.js">server.js</a>
+        </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-top">
+        <div class="card-title-row">
+          <span class="icon indigo">B32</span>
+          <div>
+            <h3>英数字 OCR 文本编码</h3>
+            <div class="sub">qr-base/base-tool.html</div>
+          </div>
+        </div>
+        <span class="badge">纯文本拷贝</span>
+      </div>
+      <p>
+        支持 <strong>Crockford's Base32</strong>（默认，耐 OCR 混淆）、<strong>Base58</strong>、<strong>Base64</strong> 三种编码与三级 RS 纠错，
+        支持压缩比例实时显示、视口内全屏字号/字距/行高调节（<code>localStorage</code> 持久化）及行长异常检测。
+      </p>
+      <div class="tags">
+        <span class="tag">Base32/58/64</span>
+        <span class="tag">字符/字节 RS</span>
+        <span class="tag">行长异常检错</span>
+        <span class="tag">导出 _bs.txt</span>
+      </div>
+      <div class="card-foot">
+        <a class="btn-go" href="./qr-base/base-tool.html">打开工具 →</a>
+        <div class="meta-links">
+          <a href="./qr-base/README.md">README</a>
+          <a href="./qr-base/config.js">config.js</a>
+          <a href="./qr-base/server.js">server.js</a>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <div class="sec-head">
+    <h2>动态喷泉码大文件传输（MB 级 · 连续扫码 / 抓屏）</h2>
+    <span>基于 LT Code，发码页需配合根目录 run.bat 或 sender/server.js 启动</span>
+  </div>
+
+  <section class="grid">
+    <article class="card">
+      <div class="card-top">
+        <div class="card-title-row">
+          <span class="icon indigo">扫码</span>
+          <div>
+            <h3>手机端扫码接收页</h3>
+            <div class="sub">qr.html</div>
+          </div>
+        </div>
+        <span class="badge indigo">单文件接收端</span>
+      </div>
+      <p>
+        支持 <strong>2×2 四码 / 1×1 单码</strong>切换、中心准星裁剪、多段自动衔接与实时诊断。
+        调用摄像头需在 <code>HTTPS</code> 或 <code>localhost</code> 下打开。
+      </p>
+      <div class="card-foot">
+        <a class="btn-go" href="./qr.html">打开接收页 →</a>
+        <div class="meta-links">
+          <a href="./README.md">使用说明</a>
+        </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-top">
+        <div class="card-title-row">
+          <span class="icon slate">发码</span>
+          <div>
+            <h3>动态发码端页面（QR / 8 色矩阵）</h3>
+            <div class="sub">sender/*.html</div>
+          </div>
+        </div>
+        <span class="badge amber">需启动服务</span>
+      </div>
+      <p>
+        拖动文件到根目录 <code>run.bat</code> 或运行 <code>node sender/server.js &lt;文件&gt;</code> 后访问。
+        包含单/四码 QR 页、8 色动态矩阵页（配合 <code>pc-receiver/</code> 编译的 <code>color-receiver.exe</code> 抓屏还原）及旧版单码页。
+      </p>
+      <div class="card-foot">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="btn-go ghost" href="./sender/sender_qr.html">QR 发码</a>
+          <a class="btn-go ghost" href="./sender/sender_color.html">8色矩阵</a>
+          <a class="btn-go ghost" href="./sender/sender.html">旧版单码</a>
+        </div>
+        <div class="meta-links">
+          <a href="./pc-receiver/build.bat">build.bat</a>
+          <a href="./sender/server.js">server.js</a>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <div class="note">
+    提示：<code>sender/sender_*.html</code> 需通过本地 Node.js 服务提供待传输文件（例如 <code>node sender/server.js ./file</code>，默认 <code>http://localhost:6699/</code>）；
+    上方 <strong>qr-char / qr-single / qr-base-cn / qr-base</strong> 四个工具均为纯前端离线单页，可直接点击上方链接打开使用。
+  </div>
+
+  <div class="sec-head">
+    <h2>快速选型参考</h2>
+    <span>按传输场景与工具限制选择最稳的方案</span>
+  </div>
+
+  <div class="table-card">
+    <table>
+      <thead>
+        <tr>
+          <th>工具路径</th>
+          <th>表现形式</th>
+          <th>典型容量</th>
+          <th>是否依赖 OCR</th>
+          <th>适用场景</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><a href="./qr-char/char-tool.html">qr-char/char-tool.html</a></td>
+          <td>黑框/纯文本 <code>7×9</code> 点阵字符</td>
+          <td>单屏 ~9~11 KB（压缩），多帧可达 255 帧</td>
+          <td>否（<code>Ctrl+V</code> 模板匹配）</td>
+          <td>只允许“文字外观”截图、要防漏字/可多帧翻页</td>
+        </tr>
+        <tr>
+          <td><a href="./qr-single/matrix-tool.html">qr-single/matrix-tool.html</a></td>
+          <td><code>8/16/64</code> 色像素矩阵</td>
+          <td>单帧最高 <strong>105.2 KB</strong>（压缩）</td>
+          <td>否（<code>Ctrl+V</code> 色块校准）</td>
+          <td>能传彩色截图、追求一图装下最多内容</td>
+        </tr>
+        <tr>
+          <td><a href="./qr-base-cn/cn-tool.html">qr-base-cn/cn-tool.html</a></td>
+          <td>256 精选汉字文本</td>
+          <td><code>1 字 = 1 字节</code> + RS 冗余</td>
+          <td>是（推荐传统 OCR）</td>
+          <td>无解码端、只能通过微信/QQ/Windows OCR 抄字</td>
+        </tr>
+        <tr>
+          <td><a href="./qr-base/base-tool.html">qr-base/base-tool.html</a></td>
+          <td><code>Base32/58/64</code> 纯文本</td>
+          <td><code>Base32</code> 5 bit/字 + RS 冗余</td>
+          <td>是（英文/数字 OCR）</td>
+          <td>仅允许英文字母数字白名单、纯文本粘贴还原</td>
+        </tr>
+        <tr>
+          <td><a href="./qr.html">qr.html</a> + <a href="./sender/sender_qr.html">sender/</a></td>
+          <td>动态喷泉码视频流</td>
+          <td>MB 级大文件（自动分段）</td>
+          <td>否（手机扫码 / <code>exe</code> 抓屏）</td>
+          <td>几百 KB ~ 数十 MB 大文件连续传输</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <footer>
+    离线可视化数据传输工具箱 · <a href="./README.md">查看完整 README.md</a>
+  </footer>
+</main>
+
+</body>
+</html>
