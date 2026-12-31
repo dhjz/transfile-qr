@@ -538,6 +538,32 @@ async function inflateRawBytes(data) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+function randByte() {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const a = new Uint8Array(1); crypto.getRandomValues(a); return a[0];
+  }
+  return Math.floor(Math.random() * 256) & 0xff;
+}
+function xorMask(bytes, seed) {
+  let s = Math.imul((seed & 0xff) + 1, 0x9e3779b1) >>> 0;
+  const out = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    out[i] = bytes[i] ^ ((s >>> 24) & 0xff);
+  }
+  return out;
+}
+function maskFrame(frame) {
+  const seed = randByte();
+  const out = new Uint8Array(1 + frame.length);
+  out[0] = seed;
+  out.set(xorMask(frame, seed), 1);
+  return out;
+}
+function unmaskFrame(raw) {
+  return raw.length < 1 ? new Uint8Array(0) : xorMask(raw.subarray(1), raw[0]);
+}
+
 function buildFrame(payload, { compressed, isFile, ecc, multi = null }) {
   const isMulti = !!(multi && multi.segTotal >= 2);
   const hdrSz = isMulti ? MULTI_HDR_SIZE : HDR_SIZE;
@@ -555,7 +581,7 @@ function buildFrame(payload, { compressed, isFile, ecc, multi = null }) {
   hv.setUint32(7, crc32(crcBuf), false);
   const frame = new Uint8Array(hdrSz + payload.length);
   frame.set(hdr, 0); frame.set(payload, hdrSz);
-  return frame;
+  return maskFrame(frame);
 }
 
 function buildMetaBits(cols, dataRows, wireLen, ecc, useCal = true, dictId = 'std') {
@@ -660,7 +686,7 @@ function calcMaxPayloadBytes(cols, vpH, cellSize, rs, isMulti, headerStyle = 'ba
   const maxDataRows = Math.max(1, Math.min(255, maxTotalRows - calRows));
   const maxWire = Math.max(1, Math.min(65025, maxDataRows * cols) - (isText ? HDR_LEN_TEXT : 0));
   const maxFrameBytes = maxRawBytesForWire(maxWire, rs);
-  return Math.max(0, maxFrameBytes - (isMulti ? MULTI_HDR_SIZE : HDR_SIZE));
+  return Math.max(0, maxFrameBytes - (isMulti ? MULTI_HDR_SIZE : HDR_SIZE) - 1);
 }
 
 // === Canvas 汉字矩阵绘制 ===
@@ -766,16 +792,16 @@ function findOuterBlackRects(gray, w, h, darkThresh = 120) {
     const top = bands[i];
     for (let j = bands.length - 1; j > i; j--) {
       const bot = bands[j], bh = bot.y1 - top.y0 + 1;
-      if (bh < 40 || Math.abs(top.x0 - bot.x0) > 14 || Math.abs(top.x1 - bot.x1) > 14) continue;
+      if (bh < 14 || Math.abs(top.x0 - bot.x0) > 14 || Math.abs(top.x1 - bot.x1) > 14) continue;
       const x0 = Math.max(top.x0, bot.x0), x1 = Math.min(top.x1, bot.x1);
       if (x1 - x0 < 120) continue;
       if (!(x0 + 1 < w && isColDark(x0 + 1, top.y0, bot.y1) || isColDark(x0, top.y0, bot.y1))) continue;
       if (!(x1 - 1 >= 0 && isColDark(x1 - 1, top.y0, bot.y1) || isColDark(x1, top.y0, bot.y1))) continue;
       let ix0 = x0; while (ix0 < x1 - 40 && isColDark(ix0, top.y0, bot.y1)) ix0++;
       let ix1 = x1; while (ix1 > ix0 + 40 && isColDark(ix1, top.y0, bot.y1)) ix1--;
-      let iy0 = top.y0; while (iy0 < bot.y1 - 20 && isRowDark(iy0, ix0, ix1)) iy0++;
-      let iy1 = bot.y1; while (iy1 > iy0 + 20 && isRowDark(iy1, ix0, ix1)) iy1--;
-      if (ix1 - ix0 < 100 || iy1 - iy0 < 20) continue;
+      let iy0 = top.y0; while (iy0 < bot.y1 - 10 && isRowDark(iy0, ix0, ix1)) iy0++;
+      let iy1 = bot.y1; while (iy1 > iy0 + 10 && isRowDark(iy1, ix0, ix1)) iy1--;
+      if (ix1 - ix0 < 100 || iy1 - iy0 < 10) continue;
       // 亚像素内缘精修（黑框按 128 穿越点，1px浅灰框按 208 穿越点）
       const midT = isGray ? 208 : 128, minDen = isGray ? 30 : 40;
       const colMean = x => { let s = 0, t = 0; const st = Math.max(1, Math.floor((iy1 - iy0) / 60)); for (let y = iy0; y <= iy1; y += st) { s += gray[y * w + x]; t++; } return t ? s / t : 255; };
@@ -906,7 +932,7 @@ function detectSquareTextGrid(gray, w, h, r) {
   const gw = r.ix1 - r.ix0, gh = r.iy1 - r.iy0;
   const xStart = Math.floor(r.ix0) + 1, xEnd = Math.ceil(r.ix1) - 1;
   const yStart = Math.floor(r.iy0) + 1, yEnd = Math.ceil(r.iy1) - 1;
-  if (xEnd - xStart < 100 || yEnd - yStart < 20) return [];
+  if (xEnd - xStart < 100 || yEnd - yStart < 10) return [];
   const stepY = Math.max(1, Math.floor((yEnd - yStart) / 160));
   const colInk = new Float32Array(w); let yCnt = 0;
   for (let y = yStart; y < yEnd; y += stepY) { const off = y * w; for (let x = xStart; x < xEnd; x++) colInk[x] += 255 - gray[off + x]; yCnt++; }
@@ -1004,12 +1030,13 @@ function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0, refCandOve
         return { bytes, scores, avgConf: sumScore / wireLen, minConf: minScore };
       };
       const verify = pass => {
-        let frame = pass.bytes, rsFixed = 0;
+        let rawFrame = pass.bytes, rsFixed = 0;
         if (rs) {
           const rd = rs.decodeInterleaved(pass.bytes);
           if (!rd.ok) return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: `RS 纠错失败（${rd.badBlocks}/${rd.totalBlocks} 块超限）` };
-          frame = rd.data; rsFixed = rd.fixed;
+          rawFrame = rd.data; rsFixed = rd.fixed;
         }
+        const frame = unmaskFrame(rawFrame);
         if (frame.length < HDR_SIZE || frame[0] !== MAGIC_0 || frame[1] !== MAGIC_1) return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: '帧头魔数不匹配' };
         const flags = frame[2], isMulti = !!(flags & FLAG_MULTI), hdrSz = isMulti ? MULTI_HDR_SIZE : HDR_SIZE;
         if (frame.length < hdrSz) return { ok: false, avgConf: pass.avgConf, minConf: pass.minConf, reason: '帧头长度不足' };
@@ -1679,15 +1706,17 @@ function tryDecodeTextBytes(rawBytes, dictId, skipHdr, ecc) {
   if (rawBytes.length <= skipHdr) return { ok: false, reason: '长度不足' };
   const wire = skipHdr > 0 ? rawBytes.subarray(skipHdr) : rawBytes;
   const rs = ecc !== 'none' ? RS_MODES[ecc] : null;
-  let frame = wire, rsFixed = 0;
+  let rawFrame = wire, rsFixed = 0;
   if (rs) {
     const rd = rs.decodeInterleaved(wire);
     if (!rd.ok) return { ok: false, rsFail: true, reason: `RS 纠错失败（${rd.badBlocks}/${rd.totalBlocks} 块超限）` };
-    frame = rd.data; rsFixed = rd.fixed;
+    rawFrame = rd.data; rsFixed = rd.fixed;
   }
-  if (frame.length < HDR_SIZE) return { ok: false, reason: '帧头长度不足' };
-  const isHC = frame[0] === MAGIC_0 && frame[1] === MAGIC_1;
-  const isQC = frame[0] === QC_MAGIC_0 && frame[1] === QC_MAGIC_1;
+  const unmasked = unmaskFrame(rawFrame);
+  let frame = unmasked, isHC = unmasked.length >= HDR_SIZE && unmasked[0] === MAGIC_0 && unmasked[1] === MAGIC_1, isQC = false;
+  if (!isHC && rawFrame.length >= HDR_SIZE && rawFrame[0] === QC_MAGIC_0 && rawFrame[1] === QC_MAGIC_1) {
+    frame = rawFrame; isQC = true;
+  }
   if (!isHC && !isQC) return { ok: false, reason: '帧头魔数不匹配' };
   const flags = frame[2];
   if ((flags & ECC_MASK) !== ECC_FLAGS[ecc]) return { ok: false, magicHit: true, reason: '纠错级别不匹配' };

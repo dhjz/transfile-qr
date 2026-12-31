@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const cfgPath = path.join(__dirname, 'config.js');
@@ -64,6 +65,23 @@ function createRS256(nsym) {
 }
 const RS_MODES = { light: createRS256(32), medium: createRS256(50) };
 
+function xorMask(bytes, seed) {
+  let s = Math.imul((seed & 0xff) + 1, 0x9e3779b1) >>> 0;
+  const out = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    out[i] = bytes[i] ^ ((s >>> 24) & 0xff);
+  }
+  return out;
+}
+function maskFrame(frame) {
+  const seed = crypto.randomBytes(1)[0];
+  const out = new Uint8Array(1 + frame.length);
+  out[0] = seed;
+  out.set(xorMask(frame, seed), 1);
+  return out;
+}
+
 function buildFrame(payload, { compressed, isFile, ecc, multi = null }) {
   const isMulti = !!(multi && multi.segTotal >= 2), hdrSz = isMulti ? MULTI_HDR_SIZE : HDR_SIZE;
   const hdr = new Uint8Array(hdrSz), hv = new DataView(hdr.buffer);
@@ -74,7 +92,7 @@ function buildFrame(payload, { compressed, isFile, ecc, multi = null }) {
   const crcBuf = new Uint8Array(hdrSz + payload.length); crcBuf.set(hdr, 0); crcBuf.set(payload, hdrSz);
   hv.setUint32(7, crc32(crcBuf), false);
   const frame = new Uint8Array(hdrSz + payload.length); frame.set(hdr, 0); frame.set(payload, hdrSz);
-  return frame;
+  return maskFrame(frame);
 }
 
 function fmtBytes(n) {
@@ -252,7 +270,9 @@ function createRS(nsym){const maxD=255-nsym,E=new Uint8Array(510),L=new Uint8Arr
 const RS={light:createRS(32),medium:createRS(50)};
 const ECC_FLAGS={none:0,light:4,medium:8},ECC_IDS={none:0,light:1,medium:2};
 const bin=atob(CFG.payloadB64),payload=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)payload[i]=bin.charCodeAt(i);
-function buildFrame(seg,multi){const hs=multi?17:11,h=new Uint8Array(hs),v=new DataView(h.buffer);h[0]=0x48;h[1]=0x43;h[2]=(CFG.compressed?1:0)|(CFG.isFile?2:0)|ECC_FLAGS[CFG.ecc]|(multi?32:0);v.setUint32(3,seg.length,false);if(multi){v.setUint32(11,multi.id>>>0,false);h[15]=multi.i;h[16]=multi.n;}const cb=new Uint8Array(hs+seg.length);cb.set(h);cb.set(seg,hs);v.setUint32(7,crc32(cb),false);cb.set(h);return cb;}
+function randByte(){if(typeof crypto!=='undefined'&&crypto.getRandomValues){const a=new Uint8Array(1);crypto.getRandomValues(a);return a[0];}return Math.floor(Math.random()*256)&255;}
+function maskFrame(f){const sd=randByte(),o=new Uint8Array(1+f.length);let s=Math.imul(sd+1,0x9e3779b1)>>>0;o[0]=sd;for(let i=0;i<f.length;i++){s=(Math.imul(s,1664525)+1013904223)>>>0;o[i+1]=f[i]^((s>>>24)&255);}return o;}
+function buildFrame(seg,multi){const hs=multi?17:11,h=new Uint8Array(hs),v=new DataView(h.buffer);h[0]=0x48;h[1]=0x43;h[2]=(CFG.compressed?1:0)|(CFG.isFile?2:0)|ECC_FLAGS[CFG.ecc]|(multi?32:0);v.setUint32(3,seg.length,false);if(multi){v.setUint32(11,multi.id>>>0,false);h[15]=multi.i;h[16]=multi.n;}const cb=new Uint8Array(hs+seg.length);cb.set(h);cb.set(seg,hs);v.setUint32(7,crc32(cb),false);cb.set(h);return maskFrame(cb);}
 function metaBits(cols,rows,len,useCal,dictId){const m=dictId==='sparse'?(useCal?0x33:0x34):(useCal?0x31:0x32);const b=new Uint8Array(5);b[0]=(m<<2)|((cols>>6)&3);b[1]=((cols&63)<<2)|((rows>>6)&3);b[2]=((rows&63)<<2)|((len>>14)&3);b[3]=(len>>6)&255;b[4]=((len&63)<<2)|ECC_IDS[CFG.ecc];const c=crc8(b),o=new Uint8Array(48);for(let i=0;i<40;i++)o[i]=(b[i>>3]>>(7-(i&7)))&1;for(let i=0;i<8;i++)o[40+i]=(c>>(7-i))&1;return o;}
 function mbToBytes(bits){const o=new Uint8Array(6);for(let i=0;i<48;i++)if(bits[i])o[i>>3]|=1<<(7-(i&7));return o;}
 const selDict=document.getElementById('selDict'),selFont=document.getElementById('selFont'),selCell=document.getElementById('selCell'),chkBold=document.getElementById('chkBold'),selHdr=document.getElementById('selHdr'),selBorder=document.getElementById('selBorder'),chkCal=document.getElementById('chkCal'),cv=document.getElementById('cv'),st=document.getElementById('stage'),toast=document.getElementById('toast');
@@ -265,7 +285,7 @@ function rebuild(){
   const calR=useCal?Math.ceil(256/cols):0,maxR=CFG.maxRows>0?Math.min(255,CFG.maxRows):Math.max(1,Math.min(255,Math.floor((st.clientHeight-(Q+B)*2-MH-SH)/cell)-calR));
   const sf=buildFrame(payload,null),sw=rs?rs.enc(sf):sf,sRows=Math.ceil((HL+sw.length)/cols);
   if(sw.length<=65025&&sRows<=maxR)pages=[{w:sw,cols,rows:sRows}];
-  else{const mw=Math.max(1,Math.min(65025,maxR*cols)-HL),mf=rs?Math.floor(mw/255)*rs.maxD+Math.max(0,(mw%255)-rs.nsym):mw,chunk=Math.max(16,mf-17),n=Math.ceil(payload.length/chunk),fid=crc32(payload);pages=[];for(let i=0;i<n;i++){const seg=payload.subarray(i*chunk,Math.min(payload.length,(i+1)*chunk)),f=buildFrame(seg,{id:fid,i,n}),w=rs?rs.enc(f):f;pages.push({w,cols,rows:Math.ceil((HL+w.length)/cols)});}}
+  else{const mw=Math.max(1,Math.min(65025,maxR*cols)-HL),mf=rs?Math.floor(mw/255)*rs.maxD+Math.max(0,(mw%255)-rs.nsym):mw,chunk=Math.max(16,mf-18),n=Math.ceil(payload.length/chunk),fid=crc32(payload);pages=[];for(let i=0;i<n;i++){const seg=payload.subarray(i*chunk,Math.min(payload.length,(i+1)*chunk)),f=buildFrame(seg,{id:fid,i,n}),w=rs?rs.enc(f):f;pages.push({w,cols,rows:Math.ceil((HL+w.length)/cols)});}}
   draw(Math.min(pi,pages.length-1));
 }
 function draw(idx){
@@ -402,7 +422,7 @@ function main() {
         : Math.max(1, Math.min(255, Math.floor((maxHOpt - padY) / cellOpt) - pageCalRows));
       const mw = Math.max(1, Math.min(65025, pageMaxR * pageCols) - hdrLen);
       const mf = rs ? Math.floor(mw / 255) * rs.maxData + Math.max(0, (mw % 255) - rs.nsym) : mw;
-      const chunk = Math.max(16, mf - MULTI_HDR_SIZE);
+      const chunk = Math.max(16, mf - MULTI_HDR_SIZE - 1);
       const segTotal = Math.ceil(payload.length / chunk);
       const fileId = crc32(payload);
       pages = [];
