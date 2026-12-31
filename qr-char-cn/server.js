@@ -5,8 +5,10 @@
 // 说明：零依赖 Node.js 不内置系统字体光栅化引擎，本脚本生成可双击离线打开的 <原文件名>_cnm.html
 //       （内置高清 Canvas 汉字矩阵渲染、全屏、多帧翻页、下载 PNG），并可选同步导出 <原文件名>_cnm.txt。
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const { execFileSync } = require('child_process');
 
 const cfgPath = path.join(__dirname, 'config.js');
 let userCfg = {};
@@ -14,7 +16,7 @@ if (fs.existsSync(cfgPath)) { delete require.cache[require.resolve(cfgPath)]; us
 const CFG = {
   dict: 'std', ecc: 'light', cols: 'auto', cellSize: 16,
   fontFamily: '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "SimHei", sans-serif',
-  bold: false, header: 'bar', border: 'black', cal: true, maxRows: 0, compress: true, exportTxt: true, output: '', includeSpecInName: false,
+  bold: false, header: 'bar', border: 'black', cal: true, maxRows: 0, compress: true, exportPng: true, pngMaxWidth: 1900, pngMaxHeight: 900, exportTxt: true, output: '', includeSpecInName: false, debug: false,
   ...userCfg,
 };
 
@@ -86,6 +88,117 @@ function resolveOutPath(outCfg, autoName) {
   if (fs.existsSync(r) && fs.statSync(r).isDirectory()) return path.join(r, autoName);
   if (!path.extname(r)) { fs.mkdirSync(r, { recursive: true }); return path.join(r, autoName); }
   fs.mkdirSync(path.dirname(r), { recursive: true }); return r;
+}
+
+function crc8(bytes) {
+  let c = 0;
+  for (let i = 0; i < bytes.length; i++) { c ^= bytes[i]; for (let k = 0; k < 8; k++) c = (c & 0x80) ? ((c << 1) ^ 0x07) & 0xff : (c << 1) & 0xff; }
+  return c;
+}
+function buildMetaBits(cols, dataRows, wireLen, ecc, useCal, dictId) {
+  const m = dictId === 'sparse' ? (useCal ? 0x33 : 0x34) : (useCal ? 0x31 : 0x32);
+  const b = new Uint8Array(5);
+  b[0] = (m << 2) | ((cols >> 6) & 0x03);
+  b[1] = ((cols & 0x3f) << 2) | ((dataRows >> 6) & 0x03);
+  b[2] = ((dataRows & 0x3f) << 2) | ((wireLen >> 14) & 0x03);
+  b[3] = (wireLen >> 6) & 0xff;
+  b[4] = ((wireLen & 0x3f) << 2) | (ECC_IDS[ecc] & 0x03);
+  const c = crc8(b), bits = [];
+  for (let i = 0; i < 40; i++) bits.push((b[i >> 3] >> (7 - (i & 7))) & 1);
+  for (let i = 0; i < 8; i++) bits.push((c >> (7 - i)) & 1);
+  return bits;
+}
+function metaBitsToBytes(bits) {
+  const out = new Uint8Array(6);
+  for (let i = 0; i < 48; i++) if (bits[i]) out[i >> 3] |= 1 << (7 - (i & 7));
+  return out;
+}
+function pickFontName(fontFamily) {
+  const m = String(fontFamily || '').match(/["']([^"']+)["']/);
+  return m ? m[1] : 'Microsoft YaHei';
+}
+function renderPngsViaSystemDrawing(jobs) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cnm-png-'));
+  const jsonPath = path.join(tmpDir, 'jobs.json');
+  const psPath = path.join(tmpDir, 'render.ps1');
+  const psCode = `param([string]$JsonIn)
+Add-Type -AssemblyName System.Drawing
+$jobs = Get-Content -Raw -Encoding UTF8 $JsonIn | ConvertFrom-Json
+foreach ($j in $jobs) {
+  $dict = [string]$j.dict
+  $cols = [int]$j.cols
+  $dataRows = [int]$j.dataRows
+  $cell = [int]$j.cell
+  $isText = ([string]$j.header -eq 'text')
+  $bd = [string]$j.border
+  $useCal = [bool]$j.cal
+  $calRows = if ($useCal) { [int][Math]::Ceiling(256.0 / $cols) } else { 0 }
+  $Q = 6
+  $B = if ($bd -eq 'none') { 0 } elseif ($bd -eq 'gray') { 1 } elseif ($isText) { 2 } else { 4 }
+  $MH = if ($isText) { 0 } else { 2 }
+  $SH = if ($isText) { 0 } else { 2 }
+  $iw = $cols * $cell
+  $gh = ($calRows + $dataRows) * $cell
+  $pw = $iw + ($Q + $B) * 2
+  $ph = $gh + ($Q + $B) * 2 + $MH + $SH
+  $bmp = New-Object System.Drawing.Bitmap($pw, $ph, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.Clear([System.Drawing.Color]::White)
+  $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+  $black = [System.Drawing.Brushes]::Black
+  if ($B -gt 0) {
+    $bBrush = if ($bd -eq 'gray') { New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(148, 163, 184)) } else { $black }
+    $g.FillRectangle($bBrush, $Q, $Q, $pw - 2*$Q, $B)
+    $g.FillRectangle($bBrush, $Q, $ph - $Q - $B, $pw - 2*$Q, $B)
+    $g.FillRectangle($bBrush, $Q, $Q, $B, $ph - 2*$Q)
+    $g.FillRectangle($bBrush, $pw - $Q - $B, $Q, $B, $ph - 2*$Q)
+    if ($bd -eq 'gray') { $bBrush.Dispose() }
+  }
+  $ix = $Q + $B; $iy = $Q + $B; $gy = $iy
+  if (-not $isText) {
+    $mb = $j.metaBits
+    for ($i = 0; $i -lt 48; $i++) {
+      if ($mb[$i] -eq 1) {
+        $sx = $ix + [int][Math]::Round((($i + 1) * $iw) / 50.0)
+        $ex = $ix + [int][Math]::Round((($i + 2) * $iw) / 50.0)
+        $g.FillRectangle($black, $sx, $iy, $ex - $sx, $MH)
+      }
+    }
+    $g.FillRectangle($black, $ix, $iy + $MH, $iw, $SH)
+    $gy = $iy + $MH + $SH
+  }
+  $style = if ([bool]$j.bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
+  $font = New-Object System.Drawing.Font([string]$j.font, [float][Math]::Max(10, $cell - 2), $style, [System.Drawing.GraphicsUnit]::Pixel)
+  $sf = New-Object System.Drawing.StringFormat
+  $sf.Alignment = [System.Drawing.StringAlignment]::Center
+  $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+  $sf.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap -bor [System.Drawing.StringFormatFlags]::NoClip
+  if ($useCal) {
+    for ($s = 0; $s -lt 256; $s++) {
+      $r = [int][Math]::Floor($s / $cols); $c = $s % $cols
+      $rect = New-Object System.Drawing.RectangleF(($ix + $c * $cell), ($gy + $r * $cell), $cell, $cell)
+      $g.DrawString([string]$dict[$s], $font, $black, $rect, $sf)
+    }
+  }
+  $stream = [int[]]$j.stream
+  for ($k = 0; $k -lt $stream.Length; $k++) {
+    $r = $calRows + [int][Math]::Floor($k / $cols); $c = $k % $cols
+    $rect = New-Object System.Drawing.RectangleF(($ix + $c * $cell), ($gy + $r * $cell), $cell, $cell)
+    $g.DrawString([string]$dict[$stream[$k]], $font, $black, $rect, $sf)
+  }
+  $bmp.Save([string]$j.outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+  $font.Dispose(); $sf.Dispose(); $g.Dispose(); $bmp.Dispose()
+  Write-Output ("$pw" + "x" + "$ph")
+}
+`;
+  try {
+    fs.writeFileSync(jsonPath, JSON.stringify(jobs), 'utf8');
+    fs.writeFileSync(psPath, psCode, 'utf8');
+    const out = execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psPath, '-JsonIn', jsonPath], { encoding: 'utf8' });
+    return out.trim().split(/\r?\n/).filter(Boolean);
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
 }
 
 function buildStandaloneHtml(title, initCfg) {
@@ -185,7 +298,7 @@ rebuild();
 function main() {
   const args = process.argv.slice(2);
   let inputArg = '', outOverride = '', textArg = null, eccOpt = CFG.ecc, colsOpt = CFG.cols, cellOpt = Number(CFG.cellSize) || 16;
-  let dictOpt = String(CFG.dict || 'std').toLowerCase(), boldOpt = !!CFG.bold, headerOpt = String(CFG.header || 'bar').toLowerCase(), borderOpt = String(CFG.border || 'black').toLowerCase(), calOpt = CFG.cal !== false, maxRowsOpt = Math.max(0, Math.floor(Number(CFG.maxRows) || 0)), compOpt = !!CFG.compress, exportTxtOpt = CFG.exportTxt !== false;
+  let dictOpt = String(CFG.dict || 'std').toLowerCase(), boldOpt = !!CFG.bold, headerOpt = String(CFG.header || 'bar').toLowerCase(), borderOpt = String(CFG.border || 'black').toLowerCase(), calOpt = CFG.cal !== false, maxRowsOpt = Math.max(0, Math.floor(Number(CFG.maxRows) || 0)), compOpt = !!CFG.compress, exportPngOpt = CFG.exportPng !== false, maxWOpt = Math.max(400, Math.floor(Number(CFG.pngMaxWidth) || 1900)), maxHOpt = Math.max(240, Math.floor(Number(CFG.pngMaxHeight) || 900)), exportTxtOpt = CFG.exportTxt !== false, debugOpt = !!CFG.debug;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if ((a === '-o' || a === '--out') && args[i + 1]) outOverride = args[++i];
@@ -200,9 +313,14 @@ function main() {
     else if (a === '--max-rows' && args[i + 1]) maxRowsOpt = Math.max(0, Math.floor(Number(args[++i]) || 0));
     else if (a === '--bold') boldOpt = true;
     else if (a === '--no-comp') compOpt = false;
+    else if (a === '--png') exportPngOpt = true;
+    else if (a === '--no-png') exportPngOpt = false;
+    else if (a === '--max-w' && args[i + 1]) maxWOpt = Math.max(400, Math.floor(Number(args[++i]) || 1900));
+    else if (a === '--max-h' && args[i + 1]) maxHOpt = Math.max(240, Math.floor(Number(args[++i]) || 900));
     else if (a === '--no-txt') exportTxtOpt = false;
+    else if (a === '--debug') debugOpt = true;
     else if (a === '-h' || a === '--help') {
-      console.log('用法: node server.js <文件路径> | -t "<文本>" [--dict std|sparse] [--ecc light|medium|none] [--cell 16] [--cols auto|<32..255>] [--header bar|text] [--border black|gray|none] [--no-cal] [--max-rows 0] [--bold] [--no-comp] [--no-txt]');
+      console.log('用法: node server.js <文件路径> | -t "<文本>" [--dict std|sparse] [--ecc light|medium|none] [--cell 16] [--cols auto|<32..255>] [--header bar|text] [--border black|gray|none] [--no-cal] [--max-rows 0] [--max-w 1900] [--max-h 900] [--bold] [--no-comp] [--no-png] [--no-txt] [--debug]');
       process.exit(0);
     } else if (!inputArg) inputArg = a;
   }
@@ -233,14 +351,80 @@ function main() {
     if (comp.length < packed.length) { payload = new Uint8Array(comp); compressed = true; }
   }
 
+  // 统一输出目录：<输出根目录>/<原文件名去扩展名>/（包含 1.png..n.png、_cnm.html、_cnm.txt）
+  const outCfg = outOverride || CFG.output || '';
   const autoHtml = CFG.includeSpecInName ? `${baseName}.${eccOpt}_cnm.html` : `${baseName}_cnm.html`;
-  const htmlPath = resolveOutPath(outOverride || CFG.output || '', autoHtml);
+  const stem = path.parse(baseName).name || baseName;
+  let outDir, htmlPath;
+  if (outCfg && path.extname(outCfg)) {
+    htmlPath = path.resolve(outCfg);
+    outDir = path.dirname(htmlPath);
+  } else {
+    const baseDir = outCfg ? path.resolve(outCfg) : process.cwd();
+    outDir = path.join(baseDir, stem);
+    if (fs.existsSync(outDir) && !fs.statSync(outDir).isDirectory()) outDir = path.join(baseDir, `${stem}_out`);
+    htmlPath = path.join(outDir, autoHtml);
+  }
+  fs.mkdirSync(outDir, { recursive: true });
   const html = buildStandaloneHtml(baseName, {
     payloadB64: Buffer.from(payload).toString('base64'),
     compressed, isFile, dict: dictOpt, ecc: eccOpt, cols: colsOpt, cellSize: cellOpt,
     fontFamily: CFG.fontFamily, bold: boldOpt, header: headerOpt === 'text' ? 'text' : 'bar', border: borderOpt, cal: calOpt, maxRows: maxRowsOpt,
   });
   fs.writeFileSync(htmlPath, html, 'utf8');
+
+  const pngPaths = [];
+  let pngDims = [], pngDir = outDir;
+  if (exportPngOpt && process.platform === 'win32') {
+    const rs = eccOpt !== 'none' ? RS_MODES[eccOpt] : null;
+    const isText = headerOpt === 'text', hdrLen = isText ? 6 : 0;
+    const Q = 6, B = borderOpt === 'none' ? 0 : (borderOpt === 'gray' ? 1 : (isText ? 2 : 4));
+    const padX = (Q + B) * 2, padY = padX + (isText ? 0 : 4);
+    const sFrame = buildFrame(payload, { compressed, isFile, ecc: eccOpt });
+    const sWire = rs ? rs.encodeInterleaved(sFrame) : sFrame;
+    const fitCols = Math.max(32, Math.min(255, Math.floor((maxWOpt - padX) / cellOpt)));
+    const cols = colsOpt === 'auto'
+      ? Math.max(32, Math.min(fitCols, Math.ceil(Math.sqrt((hdrLen + sWire.length) * 1.75))))
+      : Math.max(32, Math.min(255, Math.floor(Number(colsOpt) || 64)));
+    const calRows = calOpt ? Math.ceil(256 / cols) : 0;
+    const maxR = maxRowsOpt > 0
+      ? Math.min(255, maxRowsOpt)
+      : Math.max(1, Math.min(255, Math.floor((maxHOpt - padY) / cellOpt) - calRows));
+    const sRows = Math.ceil((hdrLen + sWire.length) / cols);
+    let pages;
+    if (sWire.length <= 65025 && sRows <= maxR) {
+      pages = [{ w: sWire, cols, rows: sRows }];
+    } else {
+      const pageCols = colsOpt === 'auto' ? fitCols : cols;
+      const pageCalRows = calOpt ? Math.ceil(256 / pageCols) : 0;
+      const pageMaxR = maxRowsOpt > 0
+        ? Math.min(255, maxRowsOpt)
+        : Math.max(1, Math.min(255, Math.floor((maxHOpt - padY) / cellOpt) - pageCalRows));
+      const mw = Math.max(1, Math.min(65025, pageMaxR * pageCols) - hdrLen);
+      const mf = rs ? Math.floor(mw / 255) * rs.maxData + Math.max(0, (mw % 255) - rs.nsym) : mw;
+      const chunk = Math.max(16, mf - MULTI_HDR_SIZE);
+      const segTotal = Math.ceil(payload.length / chunk);
+      const fileId = crc32(payload);
+      pages = [];
+      for (let i = 0; i < segTotal; i++) {
+        const seg = payload.subarray(i * chunk, Math.min(payload.length, (i + 1) * chunk));
+        const f = buildFrame(seg, { compressed, isFile, ecc: eccOpt, multi: { fileId, segIndex: i, segTotal } });
+        const w = rs ? rs.encodeInterleaved(f) : f;
+        pages.push({ w, cols: pageCols, rows: Math.ceil((hdrLen + w.length) / pageCols) });
+      }
+    }
+    const fontName = pickFontName(CFG.fontFamily), dStr = DICTS[dictOpt];
+    const jobs = pages.map((pg, idx) => {
+      const mb = buildMetaBits(pg.cols, pg.rows, pg.w.length, eccOpt, calOpt, dictOpt);
+      const stream = isText ? [...metaBitsToBytes(mb), ...pg.w] : [...pg.w];
+      const outPath = path.join(pngDir, `${idx + 1}.png`);
+      pngPaths.push(outPath);
+      return { dict: dStr, cols: pg.cols, dataRows: pg.rows, cell: cellOpt, header: headerOpt === 'text' ? 'text' : 'bar', border: borderOpt, cal: calOpt, bold: boldOpt, font: fontName, metaBits: mb, stream, outPath };
+    });
+    pngDims = renderPngsViaSystemDrawing(jobs);
+  } else if (exportPngOpt && debugOpt) {
+    console.log('  提示: 当前非 Windows 环境，跳过直接导出 PNG（可双击 HTML 页面点击「下载 PNG」）。');
+  }
 
   let txtPath = '';
   if (exportTxtOpt) {
@@ -249,15 +433,24 @@ function main() {
     const w = rs ? rs.encodeInterleaved(f) : f;
     const dStr = DICTS[dictOpt];
     let s = ''; for (let i = 0; i < w.length; i++) s += dStr[w[i]];
-    txtPath = path.join(path.dirname(htmlPath), `${baseName}_cnm.txt`);
+    txtPath = path.join(outDir, `${baseName}_cnm.txt`);
     fs.writeFileSync(txtPath, s, 'utf8');
   }
-  const ratio = rawBytes.length ? ` (${((payload.length / rawBytes.length) * 100).toFixed(1)}%)` : '';
-  console.log('生成成功:');
-  console.log(`  输入来源: ${baseName} (${fmtBytes(rawBytes.length)}) -> 载荷 ${fmtBytes(payload.length)}${compressed ? ' 压缩' + ratio : ' 未压缩'}`);
-  console.log(`  参数配置: 256 汉字 · ${ECC_LABELS[eccOpt]} · ${cellOpt}px${boldOpt ? ' 加粗' : ''}`);
-  console.log(`  输出 HTML: ${htmlPath} (${fmtBytes(Buffer.byteLength(html))})`);
-  if (txtPath) console.log(`  输出 TXT:  ${txtPath}`);
+  if (debugOpt) {
+    const ratio = rawBytes.length ? ` (${((payload.length / rawBytes.length) * 100).toFixed(1)}%)` : '';
+    console.log('生成成功:');
+    console.log(`  输入来源: ${baseName} (${fmtBytes(rawBytes.length)}) -> 载荷 ${fmtBytes(payload.length)}${compressed ? ' 压缩' + ratio : ' 未压缩'}`);
+    console.log(`  参数配置: 256 汉字(${dictOpt === 'sparse' ? '少笔画1~7画' : '标准4~10画'}) · ${ECC_LABELS[eccOpt]} · ${cellOpt}px${boldOpt ? ' 加粗' : ''} · ${headerOpt === 'text' ? '纯文本头' : '条码头'} · ${borderOpt === 'none' ? '无框' : borderOpt === 'gray' ? '1px浅灰框' : '黑框'}${calOpt ? '' : ' · 无校准行'}`);
+    if (pngPaths.length) {
+      console.log(`  输出 PNG (${pngPaths.length} 帧，上限 ${maxWOpt}×${maxHOpt}px): ${pngDir}\\1.png ~ ${pngPaths.length}.png`);
+      for (let i = 0; i < pngPaths.length; i++) {
+        const sz = fs.existsSync(pngPaths[i]) ? fmtBytes(fs.statSync(pngPaths[i]).size) : '-';
+        console.log(`    [${i + 1}/${pngPaths.length}] ${path.basename(pngPaths[i])} (${pngDims[i] || '-'}px, ${sz})`);
+      }
+    }
+    console.log(`  输出 HTML: ${htmlPath} (${fmtBytes(Buffer.byteLength(html))})`);
+    if (txtPath) console.log(`  输出 TXT:  ${txtPath}`);
+  }
 }
 
 main();

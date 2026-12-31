@@ -20,7 +20,7 @@ module.exports = {
   // 16 -> 默认推荐（清晰 + 高密度，1920px 约 118 列，校准行 3 行）
   // 18 -> 清晰抗压缩
   // 20 / 24 -> 超大超稳（兼顾传统 OCR）
-  cellSize: 16,
+  cellSize: 14,
 
   // === 4. 字体与加粗 ===
   // 推荐无衬线等宽清晰的黑体/微软雅黑；接收端直接从顶部 256 字校准行现学字模，换字体也能直接解！
@@ -29,11 +29,11 @@ module.exports = {
 
   // === 4.5 外观与隐蔽性选项 ===
   // header: 'bar'（2px细条码头，跨字体最稳） | 'text'（纯文本头，去条码改用开头6个汉字存元信息）
-  header: 'bar',
+  header: 'text',
   // border: 'black'（粗黑框，最稳） | 'gray'（1px浅灰框，低调） | 'none'（无边框，裸汉字）
-  border: 'black',
+  border: 'gray',
   // cal: true（顶部256字校准行，任意字体通用） | false（隐藏校准行，省2~3行，接收端需有同款字体）
-  cal: true,
+  cal: false,
 
   // === 5. 多帧分页 ===
   // 0 -> 在生成的独立 HTML 中按当前视口高度自动分页（←/→/滚轮翻页）
@@ -42,7 +42,11 @@ module.exports = {
 
   // === 6. 压缩与导出 ===
   compress: true,
-  exportTxt: true, // 同步导出 <原文件名>_cnm.txt（纯汉字，兼容 qr-base-cn OCR 流程）
+  exportPng: true,   // Windows 下自动调用 System.Drawing 直接生成 PNG（放到 <原文件名>/1.png..n.png）
+  pngMaxWidth: 1800, // PNG 单帧目标最大宽度（px）
+  pngMaxHeight: 900, // PNG 单帧目标最大高度（px）
+  exportTxt: true,   // 同步导出 <原文件名>_cnm.txt（纯汉字，兼容 qr-base-cn OCR 流程）
   output: '',
   includeSpecInName: false,
+  debug: false, // false -> 静默执行（不打印日志，仅报错输出）；true -> 打印生成明细与帧尺寸
 };

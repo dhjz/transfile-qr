@@ -210,7 +210,7 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
   <div class="toolbar">
     <div class="tb-group">
       <button type="button" class="btn btn-primary" id="decPick">上传截图</button>
-      <input type="file" id="decFile" accept="image/*" class="hidden">
+      <input type="file" id="decFile" accept="image/*" multiple class="hidden">
       <span id="decStatus" class="pill">等待截图（任意页面按 Ctrl+V 直接粘贴解码）</span>
     </div>
     <div class="tb-group">
@@ -1559,7 +1559,7 @@ async function refreshEncode() {
   if (!needSplit) {
     encPages = [{ wireSyms: singleWireSyms, cols: singleCols, dataRows: singleDataRows }];
   } else {
-    const pageCols = pickCols(Math.min(singleWireSyms.length, 65025), colsCfg, scale, charset, headerStyle, useCal, borderStyle);
+    const pageCols = pickCols(0, colsCfg, scale, charset, headerStyle, useCal, borderStyle);
     const maxSegBytes = calcMaxPayloadBytes(pageCols, autoSplit ? vp.h : 0, scale, cs, headerStyle, useCal, rs, true, borderStyle);
     if (maxSegBytes < 16) {
       encStatus.className = 'pill err'; encStatus.textContent = '当前视口太矮无法分页，请调小缩放(1×)或增大窗口';
@@ -1800,16 +1800,19 @@ async function finishDecodedPayload(fullPayload, { compressed, isFile, res, isMu
 }
 
 function handleDecodeImage(file) {
-  if (!file || !file.type.startsWith('image/')) return;
-  const url = URL.createObjectURL(file);
-  const img = new Image();
-  img.onload = async () => {
-    URL.revokeObjectURL(url);
-    const w = img.naturalWidth, h = img.naturalHeight;
-    decCanvas.width = w; decCanvas.height = h;
-    decCtx.drawImage(img, 0, 0);
-    const imgData = decCtx.getImageData(0, 0, w, h);
-    const res = decodeImageData(imgData.data, w, h);
+  if (!file || !file.type.startsWith('image/')) return Promise.resolve();
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+    img.onload = async () => {
+      try {
+        URL.revokeObjectURL(url);
+        const w = img.naturalWidth, h = img.naturalHeight;
+        decCanvas.width = w; decCanvas.height = h;
+        decCtx.drawImage(img, 0, 0);
+        const imgData = decCtx.getImageData(0, 0, w, h);
+        const res = decodeImageData(imgData.data, w, h);
 
     decDrop.classList.add('hidden'); decPreviewWrap.classList.remove('hidden'); decSide.classList.remove('hidden');
     if (res.rect) {
@@ -1874,9 +1877,17 @@ function handleDecodeImage(file) {
 
     multiSession = null;
     renderMultiProgress();
-    await finishDecodedPayload(res.payload, { compressed: res.compressed, isFile: res.isFile, res, isMultiDone: false });
-  };
-  img.src = url;
+        await finishDecodedPayload(res.payload, { compressed: res.compressed, isFile: res.isFile, res, isMultiDone: false });
+      } finally { resolve(); }
+    };
+    img.src = url;
+  });
+}
+async function handleDecodeImages(list) {
+  const imgs = Array.from(list || []).filter(f => f && f.type && f.type.startsWith('image/'));
+  if (!imgs.length) return;
+  if (imgs.length > 1) showToast(`正在批量解码 ${imgs.length} 张图片…`, 1800);
+  for (const f of imgs) await handleDecodeImage(f);
 }
 
 document.getElementById('decMultiReset').onclick = () => {
@@ -1886,7 +1897,7 @@ document.getElementById('decMultiReset').onclick = () => {
 
 document.getElementById('decPick').onclick = () => document.getElementById('decFile').click();
 decDrop.onclick = () => document.getElementById('decFile').click();
-document.getElementById('decFile').onchange = e => { handleDecodeImage(e.target.files[0]); e.target.value = ''; };
+document.getElementById('decFile').onchange = e => { handleDecodeImages(e.target.files); e.target.value = ''; };
 document.getElementById('decCopyBtn').onclick = async () => { if (lastDecText) showToast(await copyTextSafe(lastDecText) ? '已复制还原文本' : '复制失败'); };
 document.getElementById('decClear').onclick = () => {
   multiSession = null; renderMultiProgress();
@@ -1895,25 +1906,25 @@ document.getElementById('decClear').onclick = () => {
   decStatus.className = 'pill'; decStatus.textContent = '等待截图（任意页面按 Ctrl+V 直接粘贴解码）';
 };
 
-function bindDrop(el, fn) {
+function bindDrop(el, fn, multi = false) {
   el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('drag'); });
   el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('drag'); });
-  el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('drag'); if (e.dataTransfer.files[0]) fn(e.dataTransfer.files[0]); });
+  el.addEventListener('drop', e => {
+    e.preventDefault(); el.classList.remove('drag');
+    const fl = e.dataTransfer.files; if (!fl || !fl.length) return;
+    if (multi) fn(fl); else fn(fl[0]);
+  });
 }
 bindDrop(document.getElementById('encInPane'), setEncFile);
-bindDrop(document.getElementById('decStage'), handleDecodeImage);
+bindDrop(document.getElementById('decStage'), handleDecodeImages, true);
 
 document.addEventListener('paste', e => {
-  const items = e.clipboardData && e.clipboardData.items;
-  if (!items) return;
-  for (const item of items) {
-    if (item.type.startsWith('image/')) {
-      switchTab('dec');
-      handleDecodeImage(item.getAsFile());
-      return;
-    }
-  }
-  const files = e.clipboardData.files;
+  const cd = e.clipboardData; if (!cd) return;
+  let imgFiles = [];
+  if (cd.files && cd.files.length) for (const f of cd.files) if (f.type && f.type.startsWith('image/')) imgFiles.push(f);
+  if (!imgFiles.length && cd.items) for (const item of cd.items) if (item.type && item.type.startsWith('image/')) { const f = item.getAsFile(); if (f) imgFiles.push(f); }
+  if (imgFiles.length) { e.preventDefault(); switchTab('dec'); handleDecodeImages(imgFiles); return; }
+  const files = cd.files;
   if (files && files.length && viewEnc.classList.contains('active')) {
     e.preventDefault(); setEncFile(files[0]); showToast(`已粘贴文件：${files[0].name}`);
   }
