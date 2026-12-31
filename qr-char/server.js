@@ -20,6 +20,7 @@ if (fs.existsSync(cfgPath)) {
 const CFG = {
   charset: 'b32',
   header: 'bar',
+  border: 'black',
   cal: true,
   ecc: 'light',
   cols: 'auto',
@@ -286,14 +287,14 @@ function pngChunk(type, data) {
   return Buffer.concat([len, t, data, crc]);
 }
 
-function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32', headerStyle = 'bar', useCal = true) {
+function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32', headerStyle = 'bar', useCal = true, borderStyle = 'black') {
   const cs = CHARSETS[charset] || CHARSETS.b32;
   const alpha = cs.alpha, alphaLen = alpha.length;
   const isTextHdr = headerStyle === 'text';
   const calRows = useCal ? Math.ceil(alphaLen / cols) : 0;
   const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
   const Q = 4 * s;         // 外白安静区
-  const B = isTextHdr ? 2 * s : 3 * s; // 外框厚度（纯文本头更纤细）
+  const B = borderStyle === 'none' ? 0 : (borderStyle === 'gray' ? 1 : (isTextHdr ? 2 * s : 3 * s)); // 外框厚度
   const metaH = isTextHdr ? 0 : 2;     // 条码头固定 2px 高
   const sepH = isTextHdr ? 0 : 2;      // 细分隔线固定 2px 高
   const innerW = cols * CW * s;
@@ -302,7 +303,7 @@ function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32', head
   const pw = Q + B + innerW + B + Q;
   const ph = Q + B + metaH + sepH + gridH + B + Q;
 
-  // 8-bit 灰度缓冲区（255 = 白，0 = 黑）
+  // 8-bit 灰度缓冲区（255 = 白，0 = 黑，161 ≈ #94a3b8）
   const img = Buffer.alloc(pw * ph, 255);
   const fillRect = (x, y, w, h, val) => {
     const x0 = Math.max(0, x), y0 = Math.max(0, y);
@@ -310,12 +311,15 @@ function renderMatrixPNG(syms, cols, dataRows, ecc, scale, charset = 'b32', head
     for (let yy = y0; yy < y1; yy++) img.fill(val, yy * pw + x0, yy * pw + x1);
   };
 
-  // 外黑框
+  // 外框（black=0 / gray=161 / none=不绘制）
   const bx = Q, by = Q, bw = B + innerW + B, bh = ph - Q * 2;
-  fillRect(bx, by, bw, B, 0);
-  fillRect(bx, by + bh - B, bw, B, 0);
-  fillRect(bx, by, B, bh, 0);
-  fillRect(bx + bw - B, by, B, bh, 0);
+  if (B > 0) {
+    const bv = borderStyle === 'gray' ? 161 : 0;
+    fillRect(bx, by, bw, B, bv);
+    fillRect(bx, by + bh - B, bw, B, bv);
+    fillRect(bx, by, B, bh, bv);
+    fillRect(bx + bw - B, by, B, bh, bv);
+  }
 
   const ix0 = bx + B, iy0 = by + B;
   const metaBits = buildMetaBits(cols, dataRows, syms.length, ecc, cs.id, useCal);
@@ -401,7 +405,7 @@ function resolveOutPath(outCfg, autoName) {
 
 function main() {
   const args = process.argv.slice(2);
-  let inputArg = '', outOverride = '', textArg = null, charsetOpt = String(CFG.charset || 'b32').toLowerCase(), headerOpt = String(CFG.header || 'bar').toLowerCase(), calOpt = CFG.cal !== false, eccOpt = CFG.ecc, colsOpt = CFG.cols, maxRowsOpt = Math.max(0, Math.floor(Number(CFG.maxRows) || 0)), scaleOpt = CFG.scale;
+  let inputArg = '', outOverride = '', textArg = null, charsetOpt = String(CFG.charset || 'b32').toLowerCase(), headerOpt = String(CFG.header || 'bar').toLowerCase(), borderOpt = String(CFG.border || 'black').toLowerCase(), calOpt = CFG.cal !== false, eccOpt = CFG.ecc, colsOpt = CFG.cols, maxRowsOpt = Math.max(0, Math.floor(Number(CFG.maxRows) || 0)), scaleOpt = CFG.scale;
   let compOpt = !!CFG.compress, exportTxtOpt = CFG.exportTxt !== false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -409,6 +413,7 @@ function main() {
     else if ((a === '-t' || a === '--text') && i + 1 < args.length) textArg = args[++i];
     else if (a === '--charset' && args[i + 1]) charsetOpt = args[++i].toLowerCase();
     else if (a === '--header' && args[i + 1]) headerOpt = args[++i].toLowerCase();
+    else if (a === '--border' && args[i + 1]) borderOpt = args[++i].toLowerCase();
     else if (a === '--no-cal') calOpt = false;
     else if (a === '--ecc' && args[i + 1]) eccOpt = args[++i].toLowerCase();
     else if (a === '--cols' && args[i + 1]) colsOpt = args[++i];
@@ -420,13 +425,14 @@ function main() {
       console.log('用法:');
       console.log('  编码文件: node server.js <文件路径> [-o <输出PNG路径>]');
       console.log('  编码文本: node server.js -t "<文本内容>" [-o <输出PNG路径>]');
-      console.log('可选参数: --charset b32|b64   --header bar|text   --no-cal   --ecc none|light|medium   --cols auto|<32..255>   --max-rows <N>   --scale 1|2|3   --no-comp   --no-txt');
+      console.log('可选参数: --charset b32|b64   --header bar|text   --border black|gray|none   --no-cal   --ecc none|light|medium   --cols auto|<32..255>   --max-rows <N>   --scale 1|2|3   --no-comp   --no-txt');
       process.exit(0);
     } else if (!inputArg) inputArg = a;
   }
 
   if (!CHARSETS[charsetOpt]) { console.error(`错误: charset 必须是 b32 / b64，当前为 ${charsetOpt}`); process.exit(1); }
   if (headerOpt !== 'bar' && headerOpt !== 'text') { console.error(`错误: header 必须是 bar / text，当前为 ${headerOpt}`); process.exit(1); }
+  if (borderOpt !== 'black' && borderOpt !== 'gray' && borderOpt !== 'none') { console.error(`错误: border 必须是 black / gray / none，当前为 ${borderOpt}`); process.exit(1); }
   if (!ECC_META[eccOpt]) { console.error(`错误: ecc 必须是 none / light / medium，当前为 ${eccOpt}`); process.exit(1); }
   const cs = CHARSETS[charsetOpt];
 
@@ -507,11 +513,12 @@ function main() {
   console.log('生成成功:');
   console.log(`  输入来源: ${labelName} (${fmtBytes(rawBytes.length)})`);
   console.log(`  载荷大小: ${fmtBytes(payload.length)} (${compressed ? 'deflate-raw 压缩' + ratio : '未压缩'})`);
-  console.log(`  编码参数: ${cs.label} · ${headerOpt === 'text' ? '纯文本头' : '条码头'} · ${ECC_META[eccOpt].label}${rs ? ' · ' + rs.spec : ''}${pages.length > 1 ? ` · 共 ${pages.length} 帧分段` : ''}`);
+  const borderDesc = borderOpt === 'none' ? '无框' : (borderOpt === 'gray' ? '1px浅灰框' : '黑框');
+  console.log(`  编码参数: ${cs.label} · ${headerOpt === 'text' ? '纯文本头' : '条码头'} · ${borderDesc} · ${ECC_META[eccOpt].label}${rs ? ' · ' + rs.spec : ''}${pages.length > 1 ? ` · 共 ${pages.length} 帧分段` : ''}`);
 
   for (let i = 0; i < pages.length; i++) {
     const pg = pages[i];
-    const { png, pw, ph, calCopies, calRows } = renderMatrixPNG(pg.wireSyms, pg.cols, pg.dataRows, eccOpt, scaleOpt, cs.id, headerOpt, calOpt);
+    const { png, pw, ph, calCopies, calRows } = renderMatrixPNG(pg.wireSyms, pg.cols, pg.dataRows, eccOpt, scaleOpt, cs.id, headerOpt, calOpt, borderOpt);
     let outPath;
     if (pages.length === 1) {
       const autoName = CFG.includeSpecInName ? `${baseName}.${cs.id}.${eccOpt}.${pg.cols}x${pg.dataRows}_ch.png` : `${baseName}_ch.png`;

@@ -142,12 +142,17 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
         <option value="bar" selected>头样式: 条码 (稳)</option>
         <option value="text">头样式: 纯文本 (隐蔽)</option>
       </select>
+      <select id="encBorder" title="外边框样式（黑框定位最稳；1px浅灰低调且稳定；无边框纯裸文字，靠字阵间距自动定位）">
+        <option value="black" selected>边框: 黑框 (最稳)</option>
+        <option value="gray">边框: 1px浅灰 (低调)</option>
+        <option value="none">边框: 无边框 (裸文字)</option>
+      </select>
       <label class="chk" title="关闭后不画顶部 0123...Z 校准行，改为内置字模+二次自校准（省 1~2 行、无字母表特征）"><input type="checkbox" id="encCal" checked>校准行</label>
       <label class="chk" title="超过单屏高度或单帧上限时自动切分为多帧，←/→ 翻页；接收端按任意顺序连续 Ctrl+V 自动拼合"><input type="checkbox" id="encSplit" checked>按屏分页</label>
       <label class="chk" title="仅当 deflate-raw 压缩后更小时才启用"><input type="checkbox" id="encComp" checked>压缩</label>
       <button type="button" class="btn" id="encCopyTxt" disabled>复制文本</button>
       <button type="button" class="btn" id="encSavePng" disabled>下载 PNG</button>
-      <button type="button" class="btn hidden" id="encSaveAllPng">下载全部</button>
+      <button type="button" class="btn hidden" id="encSaveAllPng" title="将全部帧无损打包为单个 ZIP 文件下载">下载全部 ZIP</button>
       <button type="button" class="btn btn-primary" id="encZen" disabled title="视口内全屏展示（快捷键 F），点击画面恢复">全屏展示</button>
     </div>
   </div>
@@ -548,10 +553,22 @@ function maxRawSymsForWire(maxWire, rs) {
   return fullBlocks * rs.maxData + (rem > rs.nsym ? rem - rs.nsym : 0);
 }
 
-function calcMaxPayloadBytes(cols, vpH, scale, cs, headerStyle, useCal, rs, isMulti) {
+function borderWidth(borderStyle, headerStyle, s) {
+  if (borderStyle === 'none') return 0;
+  if (borderStyle === 'gray') return 1;
+  return headerStyle === 'text' ? 2 * s : 3 * s;
+}
+
+function borderLabel(borderStyle) {
+  if (borderStyle === 'none') return '无框';
+  if (borderStyle === 'gray') return '浅灰框';
+  return '黑框';
+}
+
+function calcMaxPayloadBytes(cols, vpH, scale, cs, headerStyle, useCal, rs, isMulti, borderStyle = 'black') {
   const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
   const isTextHdr = headerStyle === 'text';
-  const Q = 4 * s, B = isTextHdr ? 2 * s : 3 * s, metaH = isTextHdr ? 0 : 2, sepH = isTextHdr ? 0 : 2;
+  const Q = 4 * s, B = borderWidth(borderStyle, headerStyle, s), metaH = isTextHdr ? 0 : 2, sepH = isTextHdr ? 0 : 2;
   const calRows = useCal ? Math.ceil(cs.alpha.length / cols) : 0;
   const padY = Q + B + metaH + sepH + B + Q;
   const maxTotalRows = vpH > 0 ? Math.floor((vpH - padY) / (CH * s)) : 255;
@@ -641,14 +658,15 @@ function getTargetViewport() {
   return { w, h };
 }
 
-function pickCols(wireSymLen, colsCfg, scale, charset = 'b32', headerStyle = 'bar', useCal = true) {
+function pickCols(wireSymLen, colsCfg, scale, charset = 'b32', headerStyle = 'bar', useCal = true, borderStyle = 'black') {
   if (colsCfg !== 'auto' && colsCfg) return Math.max(32, Math.min(255, Math.floor(Number(colsCfg) || 64)));
   const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
   const cs = CHARSETS[charset] || CHARSETS.b32;
   const alphaLen = cs.alpha.length;
   const hdrLen = headerStyle === 'text' ? cs.hdrLen : 0;
-  const padX = headerStyle === 'text' ? 12 * s : 14 * s;
-  const padY = headerStyle === 'text' ? 12 * s : 14 * s + 4;
+  const B = borderWidth(borderStyle, headerStyle, s);
+  const padX = (4 * s + B) * 2;
+  const padY = padX + (headerStyle === 'text' ? 0 : 4);
   const vp = getTargetViewport();
   const totalLen = wireSymLen + hdrLen;
   const minCols = Math.max(32, Math.ceil(totalLen / 255));
@@ -666,25 +684,28 @@ function pickCols(wireSymLen, colsCfg, scale, charset = 'b32', headerStyle = 'ba
 }
 
 // === Canvas 绘制 ===
-function renderMatrixToCanvas(canvas, syms, cols, dataRows, ecc, scale, charset = 'b32', headerStyle = 'bar', useCal = true) {
+function renderMatrixToCanvas(canvas, syms, cols, dataRows, ecc, scale, charset = 'b32', headerStyle = 'bar', useCal = true, borderStyle = 'black') {
   const cs = CHARSETS[charset] || CHARSETS.b32;
   const alpha = cs.alpha, alphaLen = alpha.length;
   const isTextHdr = headerStyle === 'text';
   const calRows = useCal ? Math.ceil(alphaLen / cols) : 0;
   const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
-  const Q = 4 * s, B = isTextHdr ? 2 * s : 3 * s, metaH = isTextHdr ? 0 : 2, sepH = isTextHdr ? 0 : 2;
+  const Q = 4 * s, B = borderWidth(borderStyle, headerStyle, s), metaH = isTextHdr ? 0 : 2, sepH = isTextHdr ? 0 : 2;
   const innerW = cols * CW * s, totalRows = calRows + dataRows, gridH = totalRows * CH * s;
   const pw = Q + B + innerW + B + Q;
   const ph = Q + B + metaH + sepH + gridH + B + Q;
   canvas.width = pw; canvas.height = ph;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, pw, ph);
-  ctx.fillStyle = '#000';
   const bx = Q, by = Q, bw = B + innerW + B, bh = ph - Q * 2;
-  ctx.fillRect(bx, by, bw, B);
-  ctx.fillRect(bx, by + bh - B, bw, B);
-  ctx.fillRect(bx, by, B, bh);
-  ctx.fillRect(bx + bw - B, by, B, bh);
+  if (B > 0) {
+    ctx.fillStyle = borderStyle === 'gray' ? '#94a3b8' : '#000';
+    ctx.fillRect(bx, by, bw, B);
+    ctx.fillRect(bx, by + bh - B, bw, B);
+    ctx.fillRect(bx, by, B, bh);
+    ctx.fillRect(bx + bw - B, by, B, bh);
+  }
+  ctx.fillStyle = '#000';
 
   const ix0 = bx + B, iy0 = by + B;
   const metaBits = buildMetaBits(cols, dataRows, syms.length, ecc, cs.id, useCal);
@@ -735,12 +756,11 @@ function computeGray(rgba, w, h) {
   return gray;
 }
 
-// 寻找所有候选外黑框（支持紧裁切截图与全屏桌面截图）
-function findOuterBlackRects(gray, w, h) {
-  const darkThresh = 120;
-  // 按水平连续暗段寻找顶部/底部边框线
+// 寻找所有候选外框（支持黑框、1px浅灰框，兼容紧裁切截图与全屏桌面截图）
+function findOuterBlackRects(gray, w, h, darkThresh = 120) {
+  // 按水平连续暗段寻找顶部/底部边框线（浅灰 1px 框逐行扫描避免漏行）
   const rowHits = [];
-  const stepY = h > 1400 ? 2 : 1;
+  const stepY = (darkThresh <= 180 && h > 1400) ? 2 : 1;
   for (let y = 0; y < h; y += stepY) {
     const off = y * w;
     let runStart = -1;
@@ -786,18 +806,18 @@ function findOuterBlackRects(gray, w, h) {
       if (Math.abs(top.x0 - bot.x0) > 14 || Math.abs(top.x1 - bot.x1) > 14) continue;
       const x0 = Math.max(top.x0, bot.x0), x1 = Math.min(top.x1, bot.x1);
       if (x1 - x0 < 120) continue;
-      // 检查左右竖边是否连续为黑
-      const lxOk = isColDark(x0 + 1, top.y0, bot.y1) || isColDark(x0, top.y0, bot.y1);
-      const rxOk = isColDark(x1 - 1, top.y0, bot.y1) || isColDark(x1, top.y0, bot.y1);
+      // 检查左右竖边是否连续为框线色
+      const lxOk = (x0 + 1 < w && isColDark(x0 + 1, top.y0, bot.y1)) || isColDark(x0, top.y0, bot.y1);
+      const rxOk = (x1 - 1 >= 0 && isColDark(x1 - 1, top.y0, bot.y1)) || isColDark(x1, top.y0, bot.y1);
       if (!lxOk || !rxOk) continue;
       // 向内走找到准确内缘（浮点数边界）
       let ix0 = x0; while (ix0 < x1 - 40 && isColDark(ix0, top.y0, bot.y1)) ix0++;
       let ix1 = x1; while (ix1 > ix0 + 40 && isColDark(ix1, top.y0, bot.y1)) ix1--;
       let iy0 = top.y0; while (iy0 < bot.y1 - 20 && isRowDark(iy0, ix0, ix1)) iy0++;
       let iy1 = bot.y1; while (iy1 > iy0 + 20 && isRowDark(iy1, ix0, ix1)) iy1--;
-      // 再做 0.5px 级内缘微调（以暗/亮过渡中心为准）
+      if (ix1 - ix0 < 100 || iy1 - iy0 < 20) continue;
       const area = (x1 - x0 + 1) * bh;
-      rects.push({ x0, y0: top.y0, x1, y1: bot.y1, ix0, iy0, ix1: ix1 + 1, iy1: iy1 + 1, area });
+      rects.push({ x0, y0: top.y0, x1, y1: bot.y1, ix0, iy0, ix1: ix1 + 1, iy1: iy1 + 1, area, border: darkThresh > 180 ? 'gray' : 'black' });
     }
   }
   rects.sort((a, b) => b.area - a.area);
@@ -1127,56 +1147,240 @@ function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0) {
   return { fail: bestFail };
 }
 
-function decodeImageData(rgba, w, h) {
-  const t0 = performance.now();
-  const gray = computeGray(rgba, w, h);
-  const rects = findOuterBlackRects(gray, w, h);
-  if (!rects.length) return { ok: false, reason: '未检测到外黑框（请确保截图中包含完整黑框与白色外边）', timeMs: performance.now() - t0 };
-
-  let bestFail = null;
-  for (const r of rects.slice(0, 6)) {
-    // 1. 优先尝试标准条码元信息头（向下兼容所有旧图）
-    const sep = findMetaSeparator(gray, w, h, r);
-    if (sep) {
-      const meta = readMetaFromRect(gray, w, h, r, sep);
-      if (meta) {
-        const out = tryDecodeGrid(gray, w, h, r, meta, sep.sepBot, 'bar', t0);
-        if (out.res) return out.res;
-        if (out.fail) bestFail = out.fail;
-        continue;
+// 无边框模式：通过墨水外接框 + 分隔条/白缝周期投影定位网格
+function findBorderlessBarRects(gray, w, h) {
+  const darkThresh = 130, inkThresh = 210, out = [];
+  let sepBand = null;
+  const maxScanY = Math.min(h - 1, Math.floor(h * 0.45));
+  for (let y = 0; y <= maxScanY; y++) {
+    const off = y * w;
+    let runStart = -1;
+    for (let x = 0; x <= w; x++) {
+      const d = x < w && gray[off + x] < darkThresh;
+      if (d && runStart < 0) runStart = x;
+      else if (!d && runStart >= 0) {
+        if (x - runStart >= 120) {
+          if (sepBand && y - sepBand.y1 <= 1 && Math.abs(runStart - sepBand.x0) <= 6 && Math.abs(x - 1 - sepBand.x1) <= 6) {
+            sepBand.y1 = y; sepBand.x0 = Math.min(sepBand.x0, runStart); sepBand.x1 = Math.max(sepBand.x1, x - 1);
+          } else if (!sepBand || (x - runStart) > (sepBand.x1 - sepBand.x0 + 1)) {
+            sepBand = { y0: y, y1: y, x0: runStart, x1: x - 1 };
+          }
+        }
+        runStart = -1;
       }
     }
+    if (sepBand && y - sepBand.y1 > 6) break;
+  }
+  if (!sepBand) return out;
+  // 向上找条码头顶部（通常距 sepTop 2~6px）
+  let topY = sepBand.y0;
+  for (let y = sepBand.y0 - 1; y >= Math.max(0, sepBand.y0 - 10); y--) {
+    let d = 0;
+    for (let x = sepBand.x0; x <= sepBand.x1; x++) if (gray[y * w + x] < darkThresh) d++;
+    if (d >= 2) topY = y; else if (sepBand.y0 - y >= 2) break;
+  }
+  // 向下找最底端墨水行
+  let botY = sepBand.y1;
+  for (let y = h - 1; y > sepBand.y1 + 10; y--) {
+    let d = 0;
+    for (let x = sepBand.x0; x <= sepBand.x1; x++) if (gray[y * w + x] < inkThresh) { if (++d >= 2) break; }
+    if (d >= 2) { botY = y; break; }
+  }
+  if (botY - sepBand.y1 < 16) return out;
+  const ix0 = sepBand.x0, ix1 = sepBand.x1 + 1, iy0 = topY;
+  // 精确底部留白 = 单格像素边距（s），按候选缩放 1..3 及微调给出
+  const pads = new Set([1, 2, 3, 0, 4]);
+  for (const pad of pads) {
+    const iy1 = Math.min(h, botY + 1 + pad);
+    out.push({ x0: ix0, y0: iy0, x1: ix1, y1: iy1, ix0, iy0, ix1, iy1, area: (ix1 - ix0) * (iy1 - iy0), border: 'none' });
+  }
+  return out;
+}
 
-    // 2. 纯文本头模式：白缝周期投影定格 + 内置字模读开头 8/10 字符元信息
-    const cands = detectTextGrid(gray, w, h, r);
-    for (const cand of cands) {
-      const shiftStep = Math.max(0.35, Math.min(1.0, cand.cellW / 24));
-      const microShifts = [[-shiftStep,0],[shiftStep,0],[0,-shiftStep],[0,shiftStep]];
-      for (const mode of ['b64', 'b32']) {
-        const cs = CHARSETS[mode];
-        const tps = getBuiltinTemplates(mode);
-        for (const useCal of [true, false]) {
-          const calRows = useCal ? Math.ceil(cs.alpha.length / cand.cols) : 0;
-          if (calRows >= cand.rows) continue;
-          const hSyms = new Uint8Array(cs.hdrLen);
-          let okHdr = true;
-          for (let k = 0; k < cs.hdrLen; k++) {
-            const rr = calRows + Math.floor(k / cand.cols), cc = k % cand.cols;
-            if (rr >= cand.rows) { okHdr = false; break; }
-            hSyms[k] = matchCell(gray, w, h, r.ix0 + cc * cand.cellW, r.iy0 + rr * cand.cellH, cand.cellW, cand.cellH, tps, microShifts).sym;
-          }
-          if (!okHdr) continue;
-          const meta = parseMetaBits(symbolsToMetaBits(hSyms, cs.bits), cs.hdrLen);
-          if (!meta || meta.mode !== mode || meta.cal !== useCal) continue;
-          if (meta.cols !== cand.cols || calRows + meta.dataRows !== cand.rows) continue;
-          const out = tryDecodeGrid(gray, w, h, r, meta, r.iy0, 'text', t0);
-          if (out.res) return out.res;
-          if (out.fail) bestFail = out.fail;
+function findBorderlessTextCands(gray, w, h) {
+  const inkThresh = 210;
+  let bx0 = w, bx1 = -1, by0 = h, by1 = -1;
+  for (let y = 0; y < h; y++) {
+    const off = y * w; let cnt = 0;
+    for (let x = 0; x < w; x++) if (gray[off + x] < inkThresh) cnt++;
+    if (cnt >= 2) { if (by0 > y) by0 = y; by1 = y; }
+  }
+  if (by1 <= by0 || by1 - by0 < 16) return [];
+  for (let x = 0; x < w; x++) {
+    let cnt = 0;
+    for (let y = by0; y <= by1; y++) if (gray[y * w + x] < inkThresh) cnt++;
+    if (cnt >= 2) { if (bx0 > x) bx0 = x; bx1 = x; }
+  }
+  if (bx1 <= bx0 || bx1 - bx0 < 100) return [];
+
+  const stepY = Math.max(1, Math.floor((by1 - by0 + 1) / 160));
+  const colInk = new Float32Array(w); let yCnt = 0;
+  for (let y = by0; y <= by1; y += stepY) {
+    const off = y * w;
+    for (let x = bx0; x <= bx1; x++) colInk[x] += 255 - gray[off + x];
+    yCnt++;
+  }
+  for (let x = bx0; x <= bx1; x++) colInk[x] /= yCnt;
+
+  const stepX = Math.max(1, Math.floor((bx1 - bx0 + 1) / 200));
+  const rowInk = new Float32Array(h); let xCnt = 0;
+  for (let x = bx0; x <= bx1; x += stepX) {
+    for (let y = by0; y <= by1; y++) rowInk[y] += 255 - gray[y * w + x];
+    xCnt++;
+  }
+  for (let y = by0; y <= by1; y++) rowInk[y] /= xCnt;
+
+  const samp = (arr, pos) => {
+    const i0 = Math.max(0, Math.min(arr.length - 1, Math.floor(pos)));
+    const f = Math.max(0, Math.min(1, pos - i0));
+    return arr[i0] * (1 - f) + arr[Math.min(arr.length - 1, i0 + 1)] * f;
+  };
+  const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+  const bestX = [];
+  const evalX = (cw) => {
+    let bestScore = -1e9, bestPx = 0;
+    const pStep = cw <= 14 ? 0.5 : 1.0;
+    for (let px = 0; px < cw; px += pStep) {
+      let vg = 0, vc = 0, vm = 0, mc = 0;
+      const start = bx0 + px;
+      for (let x = start; x <= bx1 + 1; x += cw) { vg += samp(colInk, x); vc++; }
+      for (let x = start + cw * 0.5; x <= bx1; x += cw) { vm += samp(colInk, x); mc++; }
+      if (!vc || !mc) continue;
+      const score = (vm / mc - vg / vc) - (vg / vc) * 0.6;
+      if (score > bestScore) { bestScore = score; bestPx = px; }
+    }
+    return { cw, px: bestPx, score: bestScore };
+  };
+  // 优先测试精确整数倍率 1×/2×/3×/4×，再做细步长扫描兼容任意缩放截图
+  const tried = new Set();
+  for (let s = 1; s <= 4; s++) {
+    const cw = CW * s; if (cw < 4 || bw / cw < 28) continue;
+    tried.add(cw); bestX.push(evalX(cw));
+  }
+  for (let cw = 5; cw <= 36; cw += 0.5) {
+    if (tried.has(cw) || bw / cw < 28 || bw / cw > 260) continue;
+    bestX.push(evalX(cw));
+  }
+  bestX.sort((a, b) => b.score - a.score);
+  const cands = [];
+  for (const bx of bestX.slice(0, 6)) {
+    const cw = bx.cw, ch = cw * (CH / CW);
+    // 将 phase 对齐到 bx0 左边最近的白缝
+    let ix0 = bx0 + bx.px;
+    while (ix0 > bx0 + 0.5) ix0 -= cw;
+    while (bx0 - ix0 > cw * 0.55) ix0 += cw;
+    const cols = Math.round((bx1 + 1 - ix0) / cw);
+    if (cols < 32 || cols > 255) continue;
+    // 在候选 y 相位中找行间白缝最强的位置
+    let bestPy = 0, bestYS = -1e9;
+    const pStep = ch <= 16 ? 0.5 : 1.0;
+    for (let py = 0; py < ch; py += pStep) {
+      let hg = 0, hc = 0, hm = 0, mc = 0;
+      for (let y = by0 + py; y <= by1 + 1; y += ch) { hg += samp(rowInk, y); hc++; }
+      for (let y = by0 + py + ch * 0.5; y <= by1; y += ch) { hm += samp(rowInk, y); mc++; }
+      if (!hc || !mc) continue;
+      const sc = (hm / mc - hg / hc) - (hg / hc) * 0.6;
+      if (sc > bestYS) { bestYS = sc; bestPy = py; }
+    }
+    let iy0 = by0 + bestPy;
+    while (iy0 > by0 + 0.5) iy0 -= ch;
+    while (by0 - iy0 > ch * 0.55) iy0 += ch;
+    const rows = Math.round((by1 + 1 - iy0) / ch);
+    if (rows < 1 || rows > 257) continue;
+    const ix1 = ix0 + cols * cw, iy1 = iy0 + rows * ch;
+    cands.push({
+      rect: { x0: ix0, y0: iy0, x1: ix1, y1: iy1, ix0, iy0, ix1, iy1, area: (ix1 - ix0) * (iy1 - iy0), border: 'none' },
+      cols, rows, cellW: cw, cellH: ch, score: bx.score + bestYS,
+    });
+  }
+  cands.sort((a, b) => b.score - a.score);
+  return cands.slice(0, 8);
+}
+
+function tryTextGridCandidates(gray, w, h, r, cands, t0) {
+  let bestFail = null;
+  for (const cand of cands) {
+    const cr = cand.rect || r;
+    const shiftStep = Math.max(0.35, Math.min(1.0, cand.cellW / 24));
+    const microShifts = [[-shiftStep,0],[shiftStep,0],[0,-shiftStep],[0,shiftStep]];
+    for (const mode of ['b64', 'b32']) {
+      const cs = CHARSETS[mode];
+      const tps = getBuiltinTemplates(mode);
+      for (const useCal of [true, false]) {
+        const calRows = useCal ? Math.ceil(cs.alpha.length / cand.cols) : 0;
+        if (calRows >= cand.rows) continue;
+        const hSyms = new Uint8Array(cs.hdrLen);
+        let okHdr = true;
+        for (let k = 0; k < cs.hdrLen; k++) {
+          const rr = calRows + Math.floor(k / cand.cols), cc = k % cand.cols;
+          if (rr >= cand.rows) { okHdr = false; break; }
+          hSyms[k] = matchCell(gray, w, h, cr.ix0 + cc * cand.cellW, cr.iy0 + rr * cand.cellH, cand.cellW, cand.cellH, tps, microShifts).sym;
         }
+        if (!okHdr) continue;
+        const meta = parseMetaBits(symbolsToMetaBits(hSyms, cs.bits), cs.hdrLen);
+        if (!meta || meta.mode !== mode || meta.cal !== useCal) continue;
+        if (meta.cols !== cand.cols || calRows + meta.dataRows !== cand.rows) continue;
+        const out = tryDecodeGrid(gray, w, h, cr, meta, cr.iy0, 'text', t0);
+        if (out.res) return { res: out.res };
+        if (out.fail) bestFail = out.fail;
       }
     }
   }
-  return bestFail || { ok: false, rect: rects[0], reason: '检测到黑框，但未识别出有效元信息（条码或纯文本头）', timeMs: performance.now() - t0 };
+  return { fail: bestFail };
+}
+
+function decodeImageData(rgba, w, h) {
+  const t0 = performance.now();
+  const gray = computeGray(rgba, w, h);
+  let bestFail = null, firstRect = null;
+
+  const tryRects = rects => {
+    for (const r of rects.slice(0, 6)) {
+      if (!firstRect) firstRect = r;
+      // 1. 优先尝试标准条码元信息头（向下兼容所有旧图）
+      const sep = findMetaSeparator(gray, w, h, r);
+      if (sep) {
+        const meta = readMetaFromRect(gray, w, h, r, sep);
+        if (meta) {
+          const out = tryDecodeGrid(gray, w, h, r, meta, sep.sepBot, 'bar', t0);
+          if (out.res) return out.res;
+          if (out.fail) bestFail = out.fail;
+          continue;
+        }
+      }
+      // 2. 纯文本头模式：白缝周期投影定格 + 内置字模读开头 8/10 字符元信息
+      const out = tryTextGridCandidates(gray, w, h, r, detectTextGrid(gray, w, h, r), t0);
+      if (out.res) return out.res;
+      if (out.fail) bestFail = out.fail;
+    }
+    return null;
+  };
+
+  // Pass 1: 黑框（最稳，兼容所有旧图）
+  const blackRects = findOuterBlackRects(gray, w, h, 120);
+  const r1 = tryRects(blackRects);
+  if (r1) return r1;
+
+  // Pass 2: 1px 浅灰框（#94a3b8，亮度约 161）
+  const grayRects = findOuterBlackRects(gray, w, h, 205);
+  const r2 = tryRects(grayRects);
+  if (r2) return r2;
+
+  // Pass 3: 无边框裸文字（先试条码分隔线，再试纯文本白缝周期投影）
+  const blBar = findBorderlessBarRects(gray, w, h);
+  const r3 = tryRects(blBar);
+  if (r3) return r3;
+
+  const blText = findBorderlessTextCands(gray, w, h);
+  if (blText.length) {
+    if (!firstRect) firstRect = blText[0].rect;
+    const out = tryTextGridCandidates(gray, w, h, blText[0].rect, blText, t0);
+    if (out.res) return out.res;
+    if (out.fail) bestFail = out.fail;
+  }
+
+  if (!firstRect) return { ok: false, reason: '未检测到外框或有效字符阵列（请确保文字清晰、四周保留少量白边）', timeMs: performance.now() - t0 };
+  return bestFail || { ok: false, rect: firstRect, reason: '已定位区域，但未识别出有效元信息（条码或纯文本头）', timeMs: performance.now() - t0 };
 }
 
 function fmtBytes(n) {
@@ -1216,7 +1420,7 @@ tabDec.onclick = () => switchTab('dec');
 // === 编码 UI ===
 const encInput = document.getElementById('encInput'), encFile = document.getElementById('encFile'), encFileBanner = document.getElementById('encFileBanner');
 const encCharset = document.getElementById('encCharset');
-const encHeader = document.getElementById('encHeader'), encCal = document.getElementById('encCal'), encSplit = document.getElementById('encSplit');
+const encHeader = document.getElementById('encHeader'), encBorder = document.getElementById('encBorder'), encCal = document.getElementById('encCal'), encSplit = document.getElementById('encSplit');
 const encEcc = document.getElementById('encEcc'), encCols = document.getElementById('encCols'), encScale = document.getElementById('encScale'), encComp = document.getElementById('encComp');
 const encStatus = document.getElementById('encStatus'), encCompPill = document.getElementById('encCompPill'), encSpecPill = document.getElementById('encSpecPill');
 const encCopyTxt = document.getElementById('encCopyTxt'), encSavePng = document.getElementById('encSavePng'), encSaveAllPng = document.getElementById('encSaveAllPng'), encZen = document.getElementById('encZen');
@@ -1231,9 +1435,9 @@ function renderEncPage(idx, toastNav = false) {
   if (!encPages.length || !encRenderOpts) return;
   encPageIdx = Math.max(0, Math.min(encPages.length - 1, idx));
   const pg = encPages[encPageIdx];
-  const { scale, charset, headerStyle, useCal, ecc, rawBytesLen, payloadLen, compressed } = encRenderOpts;
+  const { scale, charset, headerStyle, borderStyle, useCal, ecc, rawBytesLen, payloadLen, compressed } = encRenderOpts;
   const cs = CHARSETS[charset];
-  const { pw, ph, calCopies, calRows } = renderMatrixToCanvas(encCanvas, pg.wireSyms, pg.cols, pg.dataRows, ecc, scale, charset, headerStyle, useCal);
+  const { pw, ph, calCopies, calRows } = renderMatrixToCanvas(encCanvas, pg.wireSyms, pg.cols, pg.dataRows, ecc, scale, charset, headerStyle, useCal, borderStyle);
   encEmpty.classList.add('hidden'); encCanvas.classList.remove('hidden');
   const fullStr = Array.from(pg.wireSyms, v => cs.alpha[v]).join('');
   const lines = []; for (let i = 0; i < fullStr.length; i += pg.cols) lines.push(fullStr.slice(i, i + pg.cols));
@@ -1263,7 +1467,7 @@ function renderEncPage(idx, toastNav = false) {
   const pgTag = multi ? `第${encPageIdx + 1}/${encPages.length}帧 · ` : '';
   encSpecPill.textContent = `${pgTag}${pg.cols}×${pg.dataRows} · ${pg.wireSyms.length.toLocaleString()}字 · ${pw}×${ph}px${warnTxt}`;
   const calTxt = useCal ? `校准 <b>${calCopies}</b> 组${calRows > 1 ? `(${calRows}行)` : ''}` : '无校准行';
-  encOutFootRight.innerHTML = `${headerStyle === 'text' ? '纯文本头' : '条码头'} · ${calTxt} · 单格 <b>${CW * scale}×${CH * scale}px</b> · 图像 <b>${pw}×${ph}px</b>`;
+  encOutFootRight.innerHTML = `${headerStyle === 'text' ? '纯文本头' : '条码头'} · ${borderLabel(borderStyle)} · ${calTxt} · 单格 <b>${CW * scale}×${CH * scale}px</b> · 图像 <b>${pw}×${ph}px</b>`;
   encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = false;
   if (toastNav && multi) showToast(`第 ${encPageIdx + 1} / ${encPages.length} 帧（←/→ 翻页）`, 900);
 }
@@ -1332,6 +1536,7 @@ async function refreshEncode() {
   const { data: payload, compressed } = useComp ? await deflateRawIfSmaller(packed) : { data: packed, compressed: false };
   if (seq !== encSeq) return;
   const headerStyle = encHeader.value === 'text' ? 'text' : 'bar';
+  const borderStyle = (encBorder.value === 'gray' || encBorder.value === 'none') ? encBorder.value : 'black';
   const useCal = encCal.checked;
   const autoSplit = encSplit.checked;
   const vp = getTargetViewport();
@@ -1341,12 +1546,12 @@ async function refreshEncode() {
   const singleFrame = buildFrame(payload, { compressed, isFile, ecc, charset });
   const singleRawSyms = bytesToSymbols(singleFrame, cs.bits);
   const singleWireSyms = rs ? rs.encodeInterleaved(singleRawSyms) : singleRawSyms;
-  const singleCols = pickCols(singleWireSyms.length, colsCfg, scale, charset, headerStyle, useCal);
+  const singleCols = pickCols(singleWireSyms.length, colsCfg, scale, charset, headerStyle, useCal, borderStyle);
   const singleDataRows = Math.ceil((hdrLen + singleWireSyms.length) / singleCols);
   const s = Math.max(1, Math.min(6, Math.floor(Number(scale) || 2)));
   const isTextHdr = headerStyle === 'text';
   const calRowsSingle = useCal ? Math.ceil(cs.alpha.length / singleCols) : 0;
-  const padYSingle = (4 * s + (isTextHdr ? 2 * s : 3 * s)) * 2 + (isTextHdr ? 0 : 4);
+  const padYSingle = (4 * s + borderWidth(borderStyle, headerStyle, s)) * 2 + (isTextHdr ? 0 : 4);
   const singlePh = padYSingle + (calRowsSingle + singleDataRows) * CH * s;
   const needSplit = singleWireSyms.length > 65025 || singleDataRows > 255 || (autoSplit && singlePh > vp.h);
 
@@ -1354,8 +1559,8 @@ async function refreshEncode() {
   if (!needSplit) {
     encPages = [{ wireSyms: singleWireSyms, cols: singleCols, dataRows: singleDataRows }];
   } else {
-    const pageCols = pickCols(Math.min(singleWireSyms.length, 65025), colsCfg, scale, charset, headerStyle, useCal);
-    const maxSegBytes = calcMaxPayloadBytes(pageCols, autoSplit ? vp.h : 0, scale, cs, headerStyle, useCal, rs, true);
+    const pageCols = pickCols(Math.min(singleWireSyms.length, 65025), colsCfg, scale, charset, headerStyle, useCal, borderStyle);
+    const maxSegBytes = calcMaxPayloadBytes(pageCols, autoSplit ? vp.h : 0, scale, cs, headerStyle, useCal, rs, true, borderStyle);
     if (maxSegBytes < 16) {
       encStatus.className = 'pill err'; encStatus.textContent = '当前视口太矮无法分页，请调小缩放(1×)或增大窗口';
       encCanvas.classList.add('hidden'); encEmpty.classList.remove('hidden');
@@ -1382,7 +1587,7 @@ async function refreshEncode() {
       encPages.push({ wireSyms: wireS, cols: pageCols, dataRows: dRows });
     }
   }
-  encRenderOpts = { scale, charset, headerStyle, useCal, ecc, rawBytesLen: rawBytes.length, payloadLen: payload.length, compressed };
+  encRenderOpts = { scale, charset, headerStyle, borderStyle, useCal, ecc, rawBytesLen: rawBytes.length, payloadLen: payload.length, compressed };
   renderEncPage(Math.min(prevPage, encPages.length - 1), false);
 }
 
@@ -1395,6 +1600,7 @@ encInput.addEventListener('input', scheduleEncode);
 const PREF_KEYS = {
   charset: 'qr_char_charset',
   header: 'qr_char_header',
+  border: 'qr_char_border',
   cal: 'qr_char_cal',
   split: 'qr_char_split',
   ecc: 'qr_char_ecc',
@@ -1408,6 +1614,8 @@ function loadEncPrefs() {
     if (cs && [...encCharset.options].some(o => o.value === cs)) encCharset.value = cs;
     const hd = localStorage.getItem(PREF_KEYS.header);
     if (hd && [...encHeader.options].some(o => o.value === hd)) encHeader.value = hd;
+    const bd = localStorage.getItem(PREF_KEYS.border);
+    if (bd && [...encBorder.options].some(o => o.value === bd)) encBorder.value = bd;
     const cl = localStorage.getItem(PREF_KEYS.cal);
     if (cl === '0' || cl === '1') encCal.checked = cl === '1';
     const sp = localStorage.getItem(PREF_KEYS.split);
@@ -1426,6 +1634,7 @@ function saveEncPrefs() {
   try {
     localStorage.setItem(PREF_KEYS.charset, encCharset.value);
     localStorage.setItem(PREF_KEYS.header, encHeader.value);
+    localStorage.setItem(PREF_KEYS.border, encBorder.value);
     localStorage.setItem(PREF_KEYS.cal, encCal.checked ? '1' : '0');
     localStorage.setItem(PREF_KEYS.split, encSplit.checked ? '1' : '0');
     localStorage.setItem(PREF_KEYS.ecc, encEcc.value);
@@ -1435,7 +1644,7 @@ function saveEncPrefs() {
   } catch {}
 }
 const onEncParamChange = () => { saveEncPrefs(); refreshEncode(); };
-encCharset.onchange = onEncParamChange; encHeader.onchange = onEncParamChange; encCal.onchange = onEncParamChange; encSplit.onchange = onEncParamChange; encEcc.onchange = onEncParamChange; encCols.onchange = onEncParamChange; encScale.onchange = onEncParamChange; encComp.onchange = onEncParamChange;
+encCharset.onchange = onEncParamChange; encHeader.onchange = onEncParamChange; encBorder.onchange = onEncParamChange; encCal.onchange = onEncParamChange; encSplit.onchange = onEncParamChange; encEcc.onchange = onEncParamChange; encCols.onchange = onEncParamChange; encScale.onchange = onEncParamChange; encComp.onchange = onEncParamChange;
 encPrevPage.onclick = () => renderEncPage(encPageIdx - 1, false);
 encNextPage.onclick = () => renderEncPage(encPageIdx + 1, false);
 loadEncPrefs();
@@ -1447,19 +1656,58 @@ encSavePng.onclick = () => {
   const a = document.createElement('a'); a.download = name; a.href = encCanvas.toDataURL('image/png'); a.click();
   showToast(`已下载 ${name}`);
 };
+// 无损 ZIP 打包（STORE 模式，零依赖，UTF-8 文件名）
+function buildZipStore(files) {
+  const enc = new TextEncoder(), dt = new Date();
+  const dosTime = (dt.getHours() << 11) | (dt.getMinutes() << 5) | (dt.getSeconds() >> 1);
+  const dosDate = ((Math.max(1980, dt.getFullYear()) - 1980) << 9) | ((dt.getMonth() + 1) << 5) | dt.getDate();
+  const locals = [], centrals = [];
+  let offset = 0, cdSize = 0;
+  for (const { name, data } of files) {
+    const nb = enc.encode(name), c = crc32(data) >>> 0, sz = data.length;
+    const lh = new Uint8Array(30 + nb.length), lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true); lv.setUint16(10, dosTime, true); lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, c, true); lv.setUint32(18, sz, true); lv.setUint32(22, sz, true);
+    lv.setUint16(26, nb.length, true); lh.set(nb, 30);
+    locals.push(lh, data);
+    const ch = new Uint8Array(46 + nb.length), cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true);
+    cv.setUint16(12, dosTime, true); cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, c, true); cv.setUint32(20, sz, true); cv.setUint32(24, sz, true);
+    cv.setUint16(28, nb.length, true); cv.setUint32(42, offset, true); ch.set(nb, 46);
+    centrals.push(ch); cdSize += ch.length; offset += lh.length + sz;
+  }
+  const eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+  return new Blob([...locals, ...centrals, eocd], { type: 'application/zip' });
+}
+const canvasToPngBytes = c => new Promise((res, rej) => c.toBlob(b => b ? b.arrayBuffer().then(a => res(new Uint8Array(a)), rej) : rej(new Error('PNG 导出失败')), 'image/png'));
+
 encSaveAllPng.onclick = async () => {
   if (encPages.length <= 1 || !encRenderOpts) return;
-  const savedIdx = encPageIdx;
-  const tmpCanvas = document.createElement('canvas');
-  const { scale, charset, headerStyle, useCal, ecc } = encRenderOpts;
-  for (let i = 0; i < encPages.length; i++) {
-    const pg = encPages[i];
-    renderMatrixToCanvas(tmpCanvas, pg.wireSyms, pg.cols, pg.dataRows, ecc, scale, charset, headerStyle, useCal);
-    const a = document.createElement('a'); a.download = `${encLastBase}_p${i + 1}.png`; a.href = tmpCanvas.toDataURL('image/png'); a.click();
-    await new Promise(r => setTimeout(r, 180));
+  encSaveAllPng.disabled = true;
+  try {
+    const tmpCanvas = document.createElement('canvas');
+    const { scale, charset, headerStyle, borderStyle, useCal, ecc } = encRenderOpts;
+    const padW = String(encPages.length).length, files = [];
+    for (let i = 0; i < encPages.length; i++) {
+      const pg = encPages[i];
+      renderMatrixToCanvas(tmpCanvas, pg.wireSyms, pg.cols, pg.dataRows, ecc, scale, charset, headerStyle, useCal, borderStyle);
+      files.push({ name: `${encLastBase}_p${String(i + 1).padStart(padW, '0')}.png`, data: await canvasToPngBytes(tmpCanvas) });
+    }
+    const zipBlob = buildZipStore(files);
+    const url = URL.createObjectURL(zipBlob), zipName = `${encLastBase}_ch_${files.length}p.zip`;
+    const a = document.createElement('a'); a.download = zipName; a.href = url; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    showToast(`已打包下载 ${zipName}（${fmtBytes(zipBlob.size)}）`);
+  } catch (e) {
+    showToast('打包失败：' + (e.message || e));
+  } finally {
+    encSaveAllPng.disabled = false;
   }
-  showToast(`已依次下载全部 ${encPages.length} 帧 PNG`);
-  encPageIdx = savedIdx;
 };
 function toggleZen(on) {
   if (on && encCanvas.classList.contains('hidden')) return;

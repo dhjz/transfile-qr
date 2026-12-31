@@ -279,6 +279,38 @@ footer a:hover { color: var(--accent); text-decoration: underline; }
     <article class="card">
       <div class="card-top">
         <div class="card-title-row">
+          <span class="icon emerald">矩</span>
+          <div>
+            <h3>256 汉字矩阵（免 OCR 贴图直解）</h3>
+            <div class="sub">qr-char-cn/cn-char-tool.html</div>
+          </div>
+        </div>
+        <span class="badge teal">中文双保险</span>
+      </div>
+      <p>
+        复用 <code>qr-base-cn</code> 精选 256 个 <code>4~10</code> 画零冲突简体字（<code>1 字 = 1 字节</code>），
+        配 <code>2px</code> 元信息条与顶部 256 字自校准模板行（微软雅黑 / 黑体 / 等线通用），
+        支持 <strong><code>Ctrl+V</code> 截图直解 + 多帧拼合</strong>，同时兼容传统 OCR。
+      </p>
+      <div class="tags">
+        <span class="tag">1字=1字节</span>
+        <span class="tag">256字自校准</span>
+        <span class="tag">GF(256) RS</span>
+        <span class="tag">多帧分页</span>
+      </div>
+      <div class="card-foot">
+        <a class="btn-go" href="./qr-char-cn/cn-char-tool.html">打开工具 →</a>
+        <div class="meta-links">
+          <a href="./qr-char-cn/README.md">README</a>
+          <a href="./qr-char-cn/config.js">config.js</a>
+          <a href="./qr-char-cn/server.js">server.js</a>
+        </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-top">
+        <div class="card-title-row">
           <span class="icon emerald">汉</span>
           <div>
             <h3>256 汉字字典文本编码</h3>
@@ -432,6 +464,13 @@ footer a:hover { color: var(--accent); text-decoration: underline; }
           <td>单帧最高 <strong>105.2 KB</strong>（压缩）</td>
           <td>否（<code>Ctrl+V</code> 色块校准）</td>
           <td>能传彩色截图、追求一图装下最多内容</td>
+        </tr>
+        <tr>
+          <td><a href="./qr-char-cn/cn-char-tool.html">qr-char-cn/cn-char-tool.html</a></td>
+          <td>256 汉字矩阵 + 自校准模板行</td>
+          <td><code>16px</code> 单屏 ~6.5 KB + 多帧分页</td>
+          <td>否（也可兼喂传统 OCR）</td>
+          <td>想要纯中文墙外观，又想贴图 0 漏字直接秒解</td>
         </tr>
         <tr>
           <td><a href="./qr-base-cn/cn-tool.html">qr-base-cn/cn-tool.html</a></td>

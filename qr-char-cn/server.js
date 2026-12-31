@@ -1,0 +1,263 @@
+#!/usr/bin/env node
+'use strict';
+
+// 256 汉字矩阵（纯前端模板匹配）离线 CLI 生成器（零外部依赖）
+// 说明：零依赖 Node.js 不内置系统字体光栅化引擎，本脚本生成可双击离线打开的 <原文件名>_cnm.html
+//       （内置高清 Canvas 汉字矩阵渲染、全屏、多帧翻页、下载 PNG），并可选同步导出 <原文件名>_cnm.txt。
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+
+const cfgPath = path.join(__dirname, 'config.js');
+let userCfg = {};
+if (fs.existsSync(cfgPath)) { delete require.cache[require.resolve(cfgPath)]; userCfg = require(cfgPath) || {}; }
+const CFG = {
+  dict: 'std', ecc: 'light', cols: 'auto', cellSize: 16,
+  fontFamily: '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "SimHei", sans-serif',
+  bold: false, header: 'bar', border: 'black', cal: true, maxRows: 0, compress: true, exportTxt: true, output: '', includeSpecInName: false,
+  ...userCfg,
+};
+
+const HANZI_DICT = '云风水火心手牙毛牛车书文方尺互瓦片反欠公分六井丹比为冬永东北左正平布石头皮龙民兄可司击卡包半立主生田白禾乐发丝台号外耳西衣血老网州产克男告含坐声走足身角弟秀赤豆谷雨青鱼虎果画奇奔单金国周垂夜尚幸武星春南重面音食首香骨美型点前勇冒弯总省高夏乘旁桌拿笑留真爱热拳益盐盾衰蚕素瓷扇展瓶胸脑肚江海泉冰冷安宝家花草茶松桥把折指信保妈姐姑过近迎床府厚快怕说读红线纸钢铁钟狗狼鸡鸭张切剑贵队阳军空竹笔米粉华羽色羊灰灯门问航班球山岩岸城加动往得病改放故双站饭饼孩师带建虾法话享思厅升医印围充鬼麦瓜世协串亚共具典能兔条乱求册卷觉刷';
+const HANZI_DICT_SPARSE = '十人乃七了八九儿厂久飞习乡寸广之山么万上凡夕小女口卫叉以父化队斗不引办孔公幻允少水贝分区双瓦介反火毛今仓书六牛风无比匀仍午尺开打业召必乐印世圣对丛仗纠功冬包旧汇节布处幼瓜讨奶加叫丙发正写本母匆孕丘占兰归穴巧龙议左边饥闪只仙犯同决壮吃式吸肉劣巡纤帆场权冰华记孙夸爷论众似长迈羽伏延名创闯农朵灯西齐协次企江划达件芝师旬尽州宅忙传阶托列老迅戏杂约观如刘讲访伞优红月尘危轨休份伐导军岂多行灰兆执灿邻沉没花我沙呀足改豆汽识纳先玛补形连张私评抗序买但壳秀护纽妙吧严伸针戒兵何陈李驴余投判扶鸡吹应返究纹妥灵抓灾角纯诉岛苍财均违';
+const DICTS = { std: HANZI_DICT, sparse: HANZI_DICT_SPARSE };
+const MAGIC_0 = 0x48, MAGIC_1 = 0x43, HDR_SIZE = 11, MULTI_HDR_SIZE = 17;
+const FLAG_COMP = 0x01, FLAG_FILE = 0x02, FLAG_MULTI = 0x20;
+const ECC_FLAGS = { none: 0x00, light: 0x04, medium: 0x08 };
+const ECC_IDS = { none: 0, light: 1, medium: 2 };
+const ECC_LABELS = { none: '仅检错', light: '轻度纠错', medium: '中度纠错' };
+const META_MAGIC = 0x31;
+
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0;
+});
+function crc32(buf) {
+  let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0;
+}
+function createRS256(nsym) {
+  const maxData = 255 - nsym, EXP = new Uint8Array(510), LOG = new Uint8Array(256);
+  let x = 1; for (let i = 0; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+  for (let i = 255; i < 510; i++) EXP[i] = EXP[i - 255];
+  const mul = (a, b) => (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+  const polyMul = (p, q) => {
+    const r = new Uint8Array(p.length + q.length - 1);
+    for (let j = 0; j < q.length; j++) if (q[j]) for (let i = 0; i < p.length; i++) if (p[i]) r[i + j] ^= mul(p[i], q[j]);
+    return r;
+  };
+  let GEN = new Uint8Array([1]); for (let i = 0; i < nsym; i++) GEN = polyMul(GEN, new Uint8Array([1, EXP[i]]));
+  function encodeBlock(data) {
+    const out = new Uint8Array(data.length + nsym); out.set(data, 0);
+    for (let i = 0; i < data.length; i++) { const c = out[i]; if (c) for (let j = 1; j < GEN.length; j++) out[i + j] ^= mul(GEN[j], c); }
+    out.set(data, 0); return out;
+  }
+  function encodeInterleaved(bytes) {
+    if (!bytes.length) return new Uint8Array(0);
+    const blocks = []; let total = 0;
+    for (let off = 0; off < bytes.length; off += maxData) { const b = encodeBlock(bytes.subarray(off, Math.min(bytes.length, off + maxData))); blocks.push(b); total += b.length; }
+    const out = new Uint8Array(total), maxLen = blocks[0].length; let k = 0;
+    for (let j = 0; j < maxLen; j++) for (let i = 0; i < blocks.length; i++) if (j < blocks[i].length) out[k++] = blocks[i][j];
+    return out;
+  }
+  return { maxData, nsym, maxFix: nsym >> 1, spec: `RS(255,${maxData})`, encodeInterleaved };
+}
+const RS_MODES = { light: createRS256(32), medium: createRS256(50) };
+
+function buildFrame(payload, { compressed, isFile, ecc, multi = null }) {
+  const isMulti = !!(multi && multi.segTotal >= 2), hdrSz = isMulti ? MULTI_HDR_SIZE : HDR_SIZE;
+  const hdr = new Uint8Array(hdrSz), hv = new DataView(hdr.buffer);
+  hdr[0] = MAGIC_0; hdr[1] = MAGIC_1;
+  hdr[2] = (compressed ? FLAG_COMP : 0) | (isFile ? FLAG_FILE : 0) | ECC_FLAGS[ecc] | (isMulti ? FLAG_MULTI : 0);
+  hv.setUint32(3, payload.length, false); hv.setUint32(7, 0, false);
+  if (isMulti) { hv.setUint32(11, multi.fileId >>> 0, false); hdr[15] = multi.segIndex & 0xff; hdr[16] = multi.segTotal & 0xff; }
+  const crcBuf = new Uint8Array(hdrSz + payload.length); crcBuf.set(hdr, 0); crcBuf.set(payload, hdrSz);
+  hv.setUint32(7, crc32(crcBuf), false);
+  const frame = new Uint8Array(hdrSz + payload.length); frame.set(hdr, 0); frame.set(payload, hdrSz);
+  return frame;
+}
+
+function fmtBytes(n) {
+  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+function resolveOutPath(outCfg, autoName) {
+  if (!outCfg) return path.join(process.cwd(), autoName);
+  const r = path.resolve(outCfg);
+  if (fs.existsSync(r) && fs.statSync(r).isDirectory()) return path.join(r, autoName);
+  if (!path.extname(r)) { fs.mkdirSync(r, { recursive: true }); return path.join(r, autoName); }
+  fs.mkdirSync(path.dirname(r), { recursive: true }); return r;
+}
+
+function buildStandaloneHtml(title, initCfg) {
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const json = JSON.stringify(initCfg).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · 256 汉字矩阵展示</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;height:100vh;overflow:hidden;font-family:"Microsoft YaHei",system-ui,sans-serif;background:#fff;color:#0f172a;display:flex;flex-direction:column}
+.bar{flex-shrink:0;padding:7px 14px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.grp{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.btn,select{height:28px;padding:0 10px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;font-size:12px;cursor:pointer}
+.btn.pri{background:#0d9488;border-color:#0d9488;color:#fff;font-weight:600}
+.pill{padding:2px 8px;border-radius:999px;background:#f0fdfa;border:1px solid #99f6e4;color:#0f766e;font-family:Consolas,monospace;font-size:11.5px}
+.stage{flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;background:#fff}
+canvas{display:block;max-width:none;max-height:none;width:auto;height:auto;margin:auto;cursor:pointer}
+body.zen .bar{display:none!important}
+.toast{position:fixed;left:50%;bottom:10px;transform:translateX(-50%);padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.85);color:#fff;font-size:11px;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+</style></head><body>
+<div class="bar">
+  <div class="grp"><strong>${esc(title)}</strong><span class="pill" id="info">-</span></div>
+  <div class="grp">
+    <select id="selDict"><option value="std">标准 4~10画</option><option value="sparse">少笔画 1~7画</option></select>
+    <select id="selFont">
+      <option value='"Microsoft YaHei", "PingFang SC", sans-serif'>微软雅黑</option>
+      <option value='"SimHei", "Heiti SC", sans-serif'>黑体</option>
+      <option value='"DengXian", "PingFang SC", sans-serif'>等线</option>
+    </select>
+    <select id="selCell"><option value="14">14px</option><option value="16">16px</option><option value="18">18px</option><option value="20">20px</option><option value="24">24px</option></select>
+    <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="chkBold">加粗</label>
+    <select id="selHdr"><option value="bar">条码头</option><option value="text">纯文本头</option></select>
+    <select id="selBorder"><option value="black">黑框</option><option value="gray">1px浅灰</option><option value="none">无边框</option></select>
+    <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="chkCal">校准行</label>
+    <button class="btn" id="btnPrev">◀</button><span class="pill" id="pgLbl">1/1</span><button class="btn" id="btnNext">▶</button>
+    <button class="btn" id="btnSave">下载 PNG</button>
+    <button class="btn pri" id="btnZen">全屏 (F)</button>
+  </div>
+</div>
+<div class="stage" id="stage"><canvas id="cv"></canvas></div>
+<div class="toast" id="toast"></div>
+<script>
+const CFG = ${json};
+const DICT_STD = ${JSON.stringify(HANZI_DICT)};
+const DICT_SPARSE = ${JSON.stringify(HANZI_DICT_SPARSE)};
+const CRC_T = new Uint32Array(256).map((_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
+function crc32(b){let c=0xffffffff;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&0xff]^(c>>>8);return(c^0xffffffff)>>>0;}
+function crc8(b){let c=0;for(let i=0;i<b.length;i++){c^=b[i];for(let k=0;k<8;k++)c=(c&0x80)?((c<<1)^0x07)&0xff:(c<<1)&0xff;}return c;}
+function createRS(nsym){const maxD=255-nsym,E=new Uint8Array(510),L=new Uint8Array(256);let x=1;for(let i=0;i<255;i++){E[i]=x;L[x]=i;x<<=1;if(x&256)x^=0x11d;}for(let i=255;i<510;i++)E[i]=E[i-255];const m=(a,b)=>a&&b?E[L[a]+L[b]]:0;const pm=(p,q)=>{const r=new Uint8Array(p.length+q.length-1);for(let j=0;j<q.length;j++)if(q[j])for(let i=0;i<p.length;i++)if(p[i])r[i+j]^=m(p[i],q[j]);return r;};let G=new Uint8Array([1]);for(let i=0;i<nsym;i++)G=pm(G,new Uint8Array([1,E[i]]));return{maxD,nsym,enc(by){if(!by.length)return new Uint8Array(0);const bs=[];let t=0;for(let o=0;o<by.length;o+=maxD){const d=by.subarray(o,Math.min(by.length,o+maxD)),w=new Uint8Array(d.length+nsym);w.set(d);for(let i=0;i<d.length;i++){const c=w[i];if(c)for(let j=1;j<G.length;j++)w[i+j]^=m(G[j],c);}w.set(d);bs.push(w);t+=w.length;}const out=new Uint8Array(t),ml=bs[0].length;let k=0;for(let j=0;j<ml;j++)for(let i=0;i<bs.length;i++)if(j<bs[i].length)out[k++]=bs[i][j];return out;}};}
+const RS={light:createRS(32),medium:createRS(50)};
+const ECC_FLAGS={none:0,light:4,medium:8},ECC_IDS={none:0,light:1,medium:2};
+const bin=atob(CFG.payloadB64),payload=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)payload[i]=bin.charCodeAt(i);
+function buildFrame(seg,multi){const hs=multi?17:11,h=new Uint8Array(hs),v=new DataView(h.buffer);h[0]=0x48;h[1]=0x43;h[2]=(CFG.compressed?1:0)|(CFG.isFile?2:0)|ECC_FLAGS[CFG.ecc]|(multi?32:0);v.setUint32(3,seg.length,false);if(multi){v.setUint32(11,multi.id>>>0,false);h[15]=multi.i;h[16]=multi.n;}const cb=new Uint8Array(hs+seg.length);cb.set(h);cb.set(seg,hs);v.setUint32(7,crc32(cb),false);cb.set(h);return cb;}
+function metaBits(cols,rows,len,useCal,dictId){const m=dictId==='sparse'?(useCal?0x33:0x34):(useCal?0x31:0x32);const b=new Uint8Array(5);b[0]=(m<<2)|((cols>>6)&3);b[1]=((cols&63)<<2)|((rows>>6)&3);b[2]=((rows&63)<<2)|((len>>14)&3);b[3]=(len>>6)&255;b[4]=((len&63)<<2)|ECC_IDS[CFG.ecc];const c=crc8(b),o=new Uint8Array(48);for(let i=0;i<40;i++)o[i]=(b[i>>3]>>(7-(i&7)))&1;for(let i=0;i<8;i++)o[40+i]=(c>>(7-i))&1;return o;}
+function mbToBytes(bits){const o=new Uint8Array(6);for(let i=0;i<48;i++)if(bits[i])o[i>>3]|=1<<(7-(i&7));return o;}
+const selDict=document.getElementById('selDict'),selFont=document.getElementById('selFont'),selCell=document.getElementById('selCell'),chkBold=document.getElementById('chkBold'),selHdr=document.getElementById('selHdr'),selBorder=document.getElementById('selBorder'),chkCal=document.getElementById('chkCal'),cv=document.getElementById('cv'),st=document.getElementById('stage'),toast=document.getElementById('toast');
+selDict.value=CFG.dict==='sparse'?'sparse':'std';selFont.value=CFG.fontFamily;selCell.value=String(CFG.cellSize);chkBold.checked=!!CFG.bold;selHdr.value=CFG.header==='text'?'text':'bar';selBorder.value=(CFG.border==='gray'||CFG.border==='none')?CFG.border:'black';chkCal.checked=CFG.cal!==false;
+let pages=[],pi=0,tt=null;function tip(s){toast.textContent=s;toast.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>toast.classList.remove('show'),1200);}
+const bwOf=(bd,isT)=>bd==='none'?0:(bd==='gray'?1:(isT?2:4));
+function rebuild(){
+  const cell=Number(selCell.value)||16,rs=CFG.ecc==='none'?null:RS[CFG.ecc],isText=selHdr.value==='text',useCal=chkCal.checked,Q=6,B=bwOf(selBorder.value,isText),MH=isText?0:2,SH=isText?0:2,HL=isText?6:0;
+  const cols=CFG.cols==='auto'?Math.max(32,Math.min(255,Math.floor((st.clientWidth-(Q+B)*2-18)/cell))):Math.max(32,Math.min(255,Number(CFG.cols)||64));
+  const calR=useCal?Math.ceil(256/cols):0,maxR=CFG.maxRows>0?Math.min(255,CFG.maxRows):Math.max(1,Math.min(255,Math.floor((st.clientHeight-(Q+B)*2-MH-SH)/cell)-calR));
+  const sf=buildFrame(payload,null),sw=rs?rs.enc(sf):sf,sRows=Math.ceil((HL+sw.length)/cols);
+  if(sw.length<=65025&&sRows<=maxR)pages=[{w:sw,cols,rows:sRows}];
+  else{const mw=Math.max(1,Math.min(65025,maxR*cols)-HL),mf=rs?Math.floor(mw/255)*rs.maxD+Math.max(0,(mw%255)-rs.nsym):mw,chunk=Math.max(16,mf-17),n=Math.ceil(payload.length/chunk),fid=crc32(payload);pages=[];for(let i=0;i<n;i++){const seg=payload.subarray(i*chunk,Math.min(payload.length,(i+1)*chunk)),f=buildFrame(seg,{id:fid,i,n}),w=rs?rs.enc(f):f;pages.push({w,cols,rows:Math.ceil((HL+w.length)/cols)});}}
+  draw(Math.min(pi,pages.length-1));
+}
+function draw(idx){
+  pi=Math.max(0,Math.min(pages.length-1,idx));const p=pages[pi],cell=Number(selCell.value)||16,isText=selHdr.value==='text',bd=selBorder.value,useCal=chkCal.checked,calR=useCal?Math.ceil(256/p.cols):0,Q=6,B=bwOf(bd,isText),MH=isText?0:2,SH=isText?0:2;
+  const iw=p.cols*cell,gh=(calR+p.rows)*cell,pw=iw+(Q+B)*2,ph=gh+(Q+B)*2+MH+SH;cv.width=pw;cv.height=ph;
+  const c=cv.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,pw,ph);
+  if(B>0){c.fillStyle=bd==='gray'?'#94a3b8':'#000';c.fillRect(Q,Q,pw-2*Q,B);c.fillRect(Q,ph-Q-B,pw-2*Q,B);c.fillRect(Q,Q,B,ph-2*Q);c.fillRect(pw-Q-B,Q,B,ph-2*Q);}
+  c.fillStyle='#000';
+  const ix=Q+B,iy=Q+B,dk=selDict.value==='sparse'?'sparse':'std',DICT=dk==='sparse'?DICT_SPARSE:DICT_STD,mb=metaBits(p.cols,p.rows,p.w.length,useCal,dk);let gy=iy;
+  if(!isText){for(let i=0;i<48;i++)if(mb[i]){const sx=ix+Math.round((i+1)*iw/50),ex=ix+Math.round((i+2)*iw/50);c.fillRect(sx,iy,ex-sx,MH);}c.fillRect(ix,iy+MH,iw,SH);gy=iy+MH+SH;}
+  c.font=(chkBold.checked?'bold ':'')+Math.max(10,cell-2)+'px '+selFont.value;c.textAlign='center';c.textBaseline='middle';
+  if(useCal)for(let s=0;s<256;s++)c.fillText(DICT[s],ix+(s%p.cols)*cell+cell/2,gy+Math.floor(s/p.cols)*cell+cell/2+0.5);
+  const stream=isText?new Uint8Array(6+p.w.length):p.w;if(isText){stream.set(mbToBytes(mb),0);stream.set(p.w,6);}
+  for(let k=0;k<stream.length;k++)c.fillText(DICT[stream[k]],ix+(k%p.cols)*cell+cell/2,gy+(calR+Math.floor(k/p.cols))*cell+cell/2+0.5);
+  document.getElementById('pgLbl').textContent=(pi+1)+' / '+pages.length;
+  document.getElementById('info').textContent=p.cols+'×'+p.rows+' · '+p.w.length+'字 · '+pw+'×'+ph+'px';
+}
+const toggleZen=on=>{document.body.classList.toggle('zen',!!on);rebuild();if(on)tip('全屏 1:1 · ←/→/滚轮 翻页 · 点击/ESC 退出');};
+document.getElementById('btnZen').onclick=()=>toggleZen(true);cv.onclick=()=>toggleZen(!document.body.classList.contains('zen'));
+document.getElementById('btnPrev').onclick=()=>draw(pi-1);document.getElementById('btnNext').onclick=()=>draw(pi+1);
+document.getElementById('btnSave').onclick=()=>{const a=document.createElement('a');a.download='${esc(title)}'+(pages.length>1?'_p'+(pi+1):'')+'.png';a.href=cv.toDataURL('image/png');a.click();};
+[selDict,selFont,selCell,chkBold,selHdr,selBorder,chkCal].forEach(el=>el.onchange=rebuild);
+let rt=null;window.onresize=()=>{clearTimeout(rt);rt=setTimeout(rebuild,120);};
+let wl=0;st.addEventListener('wheel',e=>{if(!document.body.classList.contains('zen')||pages.length<=1||e.ctrlKey||st.scrollHeight>st.clientHeight+2||Math.abs(e.deltaY)<4)return;e.preventDefault();const n=Date.now();if(n-wl<220)return;const nx=pi+(e.deltaY>0?1:-1);if(nx<0||nx>=pages.length)return;wl=n;draw(nx);tip('第 '+(nx+1)+' / '+pages.length+' 帧');},{passive:false});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('zen'))toggleZen(false);else if(e.key==='f'||e.key==='F')toggleZen(!document.body.classList.contains('zen'));else if(pages.length>1&&(e.key==='ArrowRight'||e.key==='PageDown'))draw(pi+1);else if(pages.length>1&&(e.key==='ArrowLeft'||e.key==='PageUp'))draw(pi-1);});
+rebuild();
+</script></body></html>`;
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  let inputArg = '', outOverride = '', textArg = null, eccOpt = CFG.ecc, colsOpt = CFG.cols, cellOpt = Number(CFG.cellSize) || 16;
+  let dictOpt = String(CFG.dict || 'std').toLowerCase(), boldOpt = !!CFG.bold, headerOpt = String(CFG.header || 'bar').toLowerCase(), borderOpt = String(CFG.border || 'black').toLowerCase(), calOpt = CFG.cal !== false, maxRowsOpt = Math.max(0, Math.floor(Number(CFG.maxRows) || 0)), compOpt = !!CFG.compress, exportTxtOpt = CFG.exportTxt !== false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if ((a === '-o' || a === '--out') && args[i + 1]) outOverride = args[++i];
+    else if ((a === '-t' || a === '--text') && i + 1 < args.length) textArg = args[++i];
+    else if (a === '--dict' && args[i + 1]) dictOpt = args[++i].toLowerCase();
+    else if (a === '--ecc' && args[i + 1]) eccOpt = args[++i].toLowerCase();
+    else if (a === '--cols' && args[i + 1]) colsOpt = args[++i];
+    else if (a === '--cell' && args[i + 1]) cellOpt = Number(args[++i]) || 16;
+    else if (a === '--header' && args[i + 1]) headerOpt = args[++i].toLowerCase();
+    else if (a === '--border' && args[i + 1]) borderOpt = args[++i].toLowerCase();
+    else if (a === '--no-cal') calOpt = false;
+    else if (a === '--max-rows' && args[i + 1]) maxRowsOpt = Math.max(0, Math.floor(Number(args[++i]) || 0));
+    else if (a === '--bold') boldOpt = true;
+    else if (a === '--no-comp') compOpt = false;
+    else if (a === '--no-txt') exportTxtOpt = false;
+    else if (a === '-h' || a === '--help') {
+      console.log('用法: node server.js <文件路径> | -t "<文本>" [--dict std|sparse] [--ecc light|medium|none] [--cell 16] [--cols auto|<32..255>] [--header bar|text] [--border black|gray|none] [--no-cal] [--max-rows 0] [--bold] [--no-comp] [--no-txt]');
+      process.exit(0);
+    } else if (!inputArg) inputArg = a;
+  }
+  if (!DICTS[dictOpt]) { console.error(`错误: dict 必须是 std/sparse`); process.exit(1); }
+  if (!ECC_LABELS[eccOpt]) { console.error(`错误: ecc 必须是 none/light/medium`); process.exit(1); }
+  if (borderOpt !== 'black' && borderOpt !== 'gray' && borderOpt !== 'none') { console.error(`错误: border 必须是 black/gray/none`); process.exit(1); }
+
+  let rawBytes, isFile = false, baseName = 'text';
+  if (textArg !== null) rawBytes = Buffer.from(textArg, 'utf8');
+  else if (inputArg === '-') rawBytes = fs.readFileSync(0);
+  else if (inputArg) {
+    const ip = path.resolve(inputArg);
+    if (!fs.existsSync(ip) || !fs.statSync(ip).isFile()) { console.error(`错误: 文件不存在 -> ${ip}`); process.exit(1); }
+    isFile = true; baseName = path.basename(ip); rawBytes = fs.readFileSync(ip);
+  } else { console.log('用法: node server.js <文件路径> | -t "<文本>"'); process.exit(1); }
+
+  let packed;
+  if (isFile) {
+    const nb = Buffer.from(baseName, 'utf8');
+    packed = new Uint8Array(2 + nb.length + rawBytes.length);
+    new DataView(packed.buffer).setUint16(0, nb.length, false);
+    packed.set(nb, 2); packed.set(rawBytes, 2 + nb.length);
+  } else packed = new Uint8Array(rawBytes);
+
+  let payload = packed, compressed = false;
+  if (compOpt) {
+    const comp = zlib.deflateRawSync(packed, { level: 9 });
+    if (comp.length < packed.length) { payload = new Uint8Array(comp); compressed = true; }
+  }
+
+  const autoHtml = CFG.includeSpecInName ? `${baseName}.${eccOpt}_cnm.html` : `${baseName}_cnm.html`;
+  const htmlPath = resolveOutPath(outOverride || CFG.output || '', autoHtml);
+  const html = buildStandaloneHtml(baseName, {
+    payloadB64: Buffer.from(payload).toString('base64'),
+    compressed, isFile, dict: dictOpt, ecc: eccOpt, cols: colsOpt, cellSize: cellOpt,
+    fontFamily: CFG.fontFamily, bold: boldOpt, header: headerOpt === 'text' ? 'text' : 'bar', border: borderOpt, cal: calOpt, maxRows: maxRowsOpt,
+  });
+  fs.writeFileSync(htmlPath, html, 'utf8');
+
+  let txtPath = '';
+  if (exportTxtOpt) {
+    const rs = eccOpt !== 'none' ? RS_MODES[eccOpt] : null;
+    const f = buildFrame(payload, { compressed, isFile, ecc: eccOpt });
+    const w = rs ? rs.encodeInterleaved(f) : f;
+    const dStr = DICTS[dictOpt];
+    let s = ''; for (let i = 0; i < w.length; i++) s += dStr[w[i]];
+    txtPath = path.join(path.dirname(htmlPath), `${baseName}_cnm.txt`);
+    fs.writeFileSync(txtPath, s, 'utf8');
+  }
+  const ratio = rawBytes.length ? ` (${((payload.length / rawBytes.length) * 100).toFixed(1)}%)` : '';
+  console.log('生成成功:');
+  console.log(`  输入来源: ${baseName} (${fmtBytes(rawBytes.length)}) -> 载荷 ${fmtBytes(payload.length)}${compressed ? ' 压缩' + ratio : ' 未压缩'}`);
+  console.log(`  参数配置: 256 汉字 · ${ECC_LABELS[eccOpt]} · ${cellOpt}px${boldOpt ? ' 加粗' : ''}`);
+  console.log(`  输出 HTML: ${htmlPath} (${fmtBytes(Buffer.byteLength(html))})`);
+  if (txtPath) console.log(`  输出 TXT:  ${txtPath}`);
+}
+
+main();
