@@ -77,6 +77,7 @@ body.zen .topbar, body.zen .toolbar, body.zen #encInPane, body.zen #encOutHead, 
 body.zen .enc-body { display: flex; padding: 0; }
 body.zen #encOutPane { flex: 1; border: none; border-radius: 0; box-shadow: none; }
 body.zen .canvas-stage { padding: 0; overflow: auto; }
+body.zen.dark-out .canvas-stage { background: #000; }
 body.zen .toast { bottom: 10px; padding: 4px 10px; font-size: 11px; }
 .modal-mask { position: fixed; inset: 0; z-index: 180; background: rgba(15,23,42,.42); display: flex; align-items: center; justify-content: center; padding: 20px; }
 .modal { width: min(820px, 100%); max-height: 86vh; background: var(--surface); border-radius: 14px; border: 1px solid var(--border); box-shadow: 0 20px 50px rgba(15,23,42,.2); display: flex; flex-direction: column; overflow: hidden; }
@@ -140,7 +141,9 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
         <option value='"SimHei", "Heiti SC", "Noto Sans CJK SC", sans-serif'>字体: 黑体 (硬朗)</option>
         <option value='"DengXian", "PingFang SC", "Microsoft YaHei", sans-serif'>字体: 等线 (18px+)</option>
       </select>
-      <select id="encCell" title="正方形单格像素尺寸（1920px 下：14px≈135列、16px≈118列、18px≈105列）">
+      <select id="encCell" title="正方形单格像素尺寸（1920px 下：12px≈158列、13px≈146列、14px≈135列、16px≈118列、18px≈105列）">
+        <option value="12">字格: 12px (超密·少笔画)</option>
+        <option value="13">字格: 13px (超密)</option>
         <option value="14">字格: 14px (高密)</option>
         <option value="16" selected>字格: 16px (推荐)</option>
         <option value="18">字格: 18px (清晰)</option>
@@ -177,10 +180,14 @@ kbd { padding: 1px 5px; font-size: 11px; font-family: var(--mono); background: v
         <option value="gray">边框: 1px浅灰 (低调)</option>
         <option value="none">边框: 无边框 (裸文字)</option>
       </select>
+      <select id="encTheme" title="产物配色（仅影响生成的矩阵与导出 PNG，本工具界面始终保持白天模式）">
+        <option value="light" selected>配色: 白底黑字</option>
+        <option value="dark">配色: 黑底白字</option>
+      </select>
       <label class="chk" title="关闭后不画顶部 256 字校准行（省 2~3 行、无字典特征；接收端需有同款字体，如 Windows 默认微软雅黑）"><input type="checkbox" id="encCal" checked>校准行</label>
       <label class="chk" title="超过屏高或单帧上限时自动切分为多帧，←/→/滚轮 翻页"><input type="checkbox" id="encSplit" checked>按屏分页</label>
       <label class="chk" title="仅当 deflate-raw 压缩后更小时启用"><input type="checkbox" id="encComp" checked>压缩</label>
-      <button type="button" class="btn" id="encCopyTxt" disabled>复制汉字</button>
+      <button type="button" class="btn" id="encCopyTxt" disabled title="复制完整编码后的全部汉字（多帧时也复制完整内容，同 _cnm.txt，可直接粘贴解码）">复制汉字</button>
       <button type="button" class="btn" id="encSavePng" disabled>下载 PNG</button>
       <button type="button" class="btn hidden" id="encSaveAllPng" title="将全部帧无损打包为单个 ZIP 文件下载">下载全部 ZIP</button>
       <button type="button" class="btn btn-primary" id="encZen" disabled title="视口内全屏展示（快捷键 F）">全屏展示</button>
@@ -690,9 +697,9 @@ function calcMaxPayloadBytes(cols, vpH, cellSize, rs, isMulti, headerStyle = 'ba
 }
 
 // === Canvas 汉字矩阵绘制 ===
-function renderMatrixToCanvas(canvas, bytes, cols, dataRows, ecc, cellSize, fontFamily, bold, headerStyle = 'bar', useCal = true, borderStyle = 'black', dictId = 'std') {
+function renderMatrixToCanvas(canvas, bytes, cols, dataRows, ecc, cellSize, fontFamily, bold, headerStyle = 'bar', useCal = true, borderStyle = 'black', dictId = 'std', theme = 'light') {
   const dc = DICTS[dictId] || DICTS.std, dictStr = dc.str;
-  const isText = headerStyle === 'text';
+  const isText = headerStyle === 'text', isDark = theme === 'dark';
   const B = borderWidth(borderStyle, headerStyle);
   const calRows = useCal ? Math.ceil(256 / cols) : 0;
   const totalRows = calRows + dataRows;
@@ -701,16 +708,16 @@ function renderMatrixToCanvas(canvas, bytes, cols, dataRows, ecc, cellSize, font
   const ph = (QUIET + B) * 2 + (isText ? 0 : META_H + SEP_H) + gridH;
   canvas.width = pw; canvas.height = ph;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, pw, ph);
+  ctx.fillStyle = isDark ? '#000000' : '#ffffff'; ctx.fillRect(0, 0, pw, ph);
   const bx = QUIET, by = QUIET, bw = pw - QUIET * 2, bh = ph - QUIET * 2;
   if (B > 0) {
-    ctx.fillStyle = borderStyle === 'gray' ? '#94a3b8' : '#000000';
+    ctx.fillStyle = borderStyle === 'gray' ? (isDark ? '#556275' : '#94a3b8') : (isDark ? '#ffffff' : '#000000');
     ctx.fillRect(bx, by, bw, B);
     ctx.fillRect(bx, by + bh - B, bw, B);
     ctx.fillRect(bx, by, B, bh);
     ctx.fillRect(bx + bw - B, by, B, bh);
   }
-  ctx.fillStyle = '#000000';
+  ctx.fillStyle = isDark ? '#ffffff' : '#000000';
 
   const ix0 = bx + B, iy0 = by + B;
   const metaBits = buildMetaBits(cols, dataRows, bytes.length, ecc, useCal, dc.id);
@@ -732,7 +739,7 @@ function renderMatrixToCanvas(canvas, bytes, cols, dataRows, ecc, cellSize, font
   ctx.font = `${bold ? 'bold ' : ''}${fontSize}px ${fontFamily}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#000000';
+  ctx.fillStyle = isDark ? '#ffffff' : '#000000';
   const yBias = 0.5;
   if (useCal) {
     for (let sym = 0; sym < 256; sym++) {
@@ -757,23 +764,29 @@ function computeGray(rgba, w, h) {
   return gray;
 }
 
-function findOuterBlackRects(gray, w, h, darkThresh = 120) {
+function findOuterBlackRects(gray, w, h, darkThresh = 120, deadline = Infinity) {
   const isGray = darkThresh > 180;
   const rowHits = [], stepY = (!isGray && h > 1400) ? 2 : 1;
+  const minRun = Math.max(120, Math.floor(w * 0.18));
   for (let y = 0; y < h; y += stepY) {
     const off = y * w; let runStart = -1;
     for (let x = 0; x <= w; x++) {
       const isDark = x < w && gray[off + x] < darkThresh;
       if (isDark && runStart < 0) runStart = x;
       else if (!isDark && runStart >= 0) {
-        if (x - runStart >= Math.max(120, Math.floor(w * 0.18))) rowHits.push({ y, x0: runStart, x1: x - 1 });
+        if (x - runStart >= minRun) rowHits.push({ y, x0: runStart, x1: x - 1 });
         runStart = -1;
       }
     }
   }
   const bands = [];
   for (const seg of rowHits) {
-    const prev = bands.find(b => seg.y - b.y1 <= 4 && Math.abs(seg.x0 - b.x0) <= 10 && Math.abs(seg.x1 - b.x1) <= 10);
+    let prev = null;
+    for (let k = bands.length - 1; k >= 0; k--) {
+      const b = bands[k];
+      if (seg.y - b.y1 > 4) break;
+      if (Math.abs(seg.x0 - b.x0) <= 10 && Math.abs(seg.x1 - b.x1) <= 10) { prev = b; break; }
+    }
     if (prev) { prev.y1 = seg.y; prev.x0 = Math.min(prev.x0, seg.x0); prev.x1 = Math.max(prev.x1, seg.x1); }
     else bands.push({ y0: seg.y, y1: seg.y, x0: seg.x0, x1: seg.x1 });
   }
@@ -787,14 +800,20 @@ function findOuterBlackRects(gray, w, h, darkThresh = 120) {
     for (let x = x0; x <= x1; x += step) { t++; if (gray[y * w + x] < darkThresh) d++; }
     return t > 0 && d / t >= 0.78;
   };
-  const rects = [];
-  for (let i = 0; i < bands.length; i++) {
+  const rects = [], seenKeys = new Set();
+  const midT = isGray ? 208 : 128, minDen = isGray ? 30 : 40;
+  let hitChecks = 0, aborted = false;
+  for (let i = 0; i < bands.length && rects.length < 48 && hitChecks < 240; i++) {
+    if (performance.now() > deadline) { aborted = true; break; }
     const top = bands[i];
-    for (let j = bands.length - 1; j > i; j--) {
+    let perTop = 0;
+    for (let j = bands.length - 1; j > i && perTop < 6 && rects.length < 48 && hitChecks < 240; j--) {
       const bot = bands[j], bh = bot.y1 - top.y0 + 1;
       if (bh < 14 || Math.abs(top.x0 - bot.x0) > 14 || Math.abs(top.x1 - bot.x1) > 14) continue;
       const x0 = Math.max(top.x0, bot.x0), x1 = Math.min(top.x1, bot.x1);
       if (x1 - x0 < 120) continue;
+      hitChecks++;
+      if ((hitChecks & 15) === 0 && performance.now() > deadline) { aborted = true; break; }
       if (!(x0 + 1 < w && isColDark(x0 + 1, top.y0, bot.y1) || isColDark(x0, top.y0, bot.y1))) continue;
       if (!(x1 - 1 >= 0 && isColDark(x1 - 1, top.y0, bot.y1) || isColDark(x1, top.y0, bot.y1))) continue;
       let ix0 = x0; while (ix0 < x1 - 40 && isColDark(ix0, top.y0, bot.y1)) ix0++;
@@ -802,8 +821,10 @@ function findOuterBlackRects(gray, w, h, darkThresh = 120) {
       let iy0 = top.y0; while (iy0 < bot.y1 - 10 && isRowDark(iy0, ix0, ix1)) iy0++;
       let iy1 = bot.y1; while (iy1 > iy0 + 10 && isRowDark(iy1, ix0, ix1)) iy1--;
       if (ix1 - ix0 < 100 || iy1 - iy0 < 10) continue;
+      const key = `${Math.round(ix0 / 4)},${Math.round(iy0 / 4)},${Math.round(ix1 / 4)},${Math.round(iy1 / 4)}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key); perTop++;
       // 亚像素内缘精修（黑框按 128 穿越点，1px浅灰框按 208 穿越点）
-      const midT = isGray ? 208 : 128, minDen = isGray ? 30 : 40;
       const colMean = x => { let s = 0, t = 0; const st = Math.max(1, Math.floor((iy1 - iy0) / 60)); for (let y = iy0; y <= iy1; y += st) { s += gray[y * w + x]; t++; } return t ? s / t : 255; };
       const rowMean = y => { let s = 0, t = 0; const st = Math.max(1, Math.floor((ix1 - ix0) / 80)); for (let x = ix0; x <= ix1; x += st) { s += gray[y * w + x]; t++; } return t ? s / t : 255; };
       const refineEdge = (pos, vDark, vLight, dir) => { const den = vLight - vDark; if (den < minDen) return pos; return pos + dir * Math.max(-0.5, Math.min(0.5, (midT - vDark) / den - 0.5)); };
@@ -813,6 +834,7 @@ function findOuterBlackRects(gray, w, h, darkThresh = 120) {
       const fy1 = refineEdge(iy1 + 1, rowMean(Math.min(h - 1, iy1 + 1)), rowMean(iy1), -1);
       rects.push({ x0, y0: top.y0, x1, y1: bot.y1, ix0: fx0, iy0: fy0, ix1: fx1, iy1: fy1, area: (x1 - x0 + 1) * bh, border: isGray ? 'gray' : 'black' });
     }
+    if (aborted) break;
   }
   rects.sort((a, b) => b.area - a.area);
   return rects;
@@ -881,27 +903,35 @@ function extractCellVec(gray, w, h, x0, y0, cw, ch, dx = 0, dy = 0) {
   return v;
 }
 
-// 离屏 Canvas 动态生成系统字体 256 汉字参考模板（用于无校准行模式）
+// 离屏 Canvas 单图集生成系统字体 256 汉字参考模板（1 次 getImageData，提速 10~50 倍）
 const REF_TP_CACHE = new Map();
+const REF_SNAP_SIZES = [12, 13, 14, 16, 18, 20, 24];
+function snapRefCellSize(cellPx) {
+  let best = REF_SNAP_SIZES[0], bestD = Math.abs(cellPx - best);
+  for (let i = 1; i < REF_SNAP_SIZES.length; i++) {
+    const d = Math.abs(cellPx - REF_SNAP_SIZES[i]);
+    if (d < bestD) { best = REF_SNAP_SIZES[i]; bestD = d; }
+  }
+  return best;
+}
 function buildBrowserRefTemplates(fontFamily, bold, cellPx, dictId = 'std') {
   const dc = DICTS[dictId] || DICTS.std, dictStr = dc.str;
-  const cSz = Math.max(14, Math.min(24, Math.round(cellPx)));
+  const cSz = snapRefCellSize(cellPx);
   const key = `${dc.id}|${fontFamily}|${bold ? 1 : 0}|${cSz}`;
   if (REF_TP_CACHE.has(key)) return REF_TP_CACHE.get(key);
   if (typeof document === 'undefined') return null;
   const cv = document.createElement('canvas');
-  cv.width = cSz; cv.height = cSz;
+  cv.width = cSz * 256; cv.height = cSz;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.fillStyle = '#000';
   ctx.font = `${bold ? 'bold ' : ''}${Math.max(10, cSz - 2)}px ${fontFamily}`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let s = 0; s < 256; s++) ctx.fillText(dictStr[s], s * cSz + cSz / 2, cSz / 2 + 0.5);
+  const id = ctx.getImageData(0, 0, cv.width, cv.height).data;
+  const gr = computeGray(id, cv.width, cv.height);
   const tps = new Float32Array(256 * TLEN);
-  for (let s = 0; s < 256; s++) {
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cSz, cSz);
-    ctx.fillStyle = '#000'; ctx.fillText(dictStr[s], cSz / 2, cSz / 2 + 0.5);
-    const id = ctx.getImageData(0, 0, cSz, cSz).data;
-    const gr = computeGray(id, cSz, cSz);
-    tps.set(extractCellVec(gr, cSz, cSz, 0, 0, cSz, cSz), s * TLEN);
-  }
+  for (let s = 0; s < 256; s++) tps.set(extractCellVec(gr, cv.width, cv.height, s * cSz, 0, cSz, cSz), s * TLEN);
   REF_TP_CACHE.set(key, tps);
   return tps;
 }
@@ -994,7 +1024,7 @@ function matchFlat(gray, w, h, cx, cy, cellW, cellH, tps, microShifts) {
   return { sym: bestSym, score: bestScore };
 }
 
-function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0, refCandOverride) {
+function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0, refCandOverride, deadline = Infinity) {
   const { cols, dataRows, wireLen, ecc, cal, dictId = 'std' } = meta;
   const hdrLen = headerStyle === 'text' ? HDR_LEN_TEXT : 0;
   const calRows = cal ? Math.ceil(256 / cols) : 0, totalRows = calRows + dataRows;
@@ -1009,6 +1039,7 @@ function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0, refCandOve
 
   for (const refTp of tpSets) {
     for (const [gxOff, gyOff] of nudges) {
+      if (performance.now() > deadline) return { fail: bestFail, timedOut: true };
       const gx0 = r.ix0 + gxOff, gy0 = gridTop + gyOff;
       let tps;
       if (cal) {
@@ -1019,10 +1050,24 @@ function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0, refCandOve
         }
       } else tps = refTp;
 
+      // 快速探针：先测前 24 字（无微移），低置信度直接剪枝；高置信度则放宽解码预算，避免大帧（数千字）误超时
+      const probeN = Math.min(24, wireLen);
+      let probeSum = 0;
+      for (let k = 0; k < probeN; k++) {
+        const pos = hdrLen + k, rr = calRows + Math.floor(pos / cols), cc = pos % cols;
+        probeSum += matchFlat(gray, w, h, gx0 + cc * cellW, gy0 + rr * cellH, cellW, cellH, tps, null).score;
+      }
+      const probeAvg = probeN > 0 ? probeSum / probeN : 0;
+      if (probeN >= 8 && probeAvg < 0.38) continue;
+      const matchDeadline = (probeN >= 8 && probeAvg >= 0.62)
+        ? Math.max(deadline, performance.now() + Math.max(5000, wireLen * 1.5))
+        : deadline;
+
       const matchAll = tpl => {
         const bytes = new Uint8Array(wireLen), scores = new Float32Array(wireLen);
         let sumScore = 0, minScore = 1;
         for (let k = 0; k < wireLen; k++) {
+          if ((k & 63) === 0 && performance.now() > matchDeadline) return null;
           const pos = hdrLen + k, rr = calRows + Math.floor(pos / cols), cc = pos % cols;
           const m = matchFlat(gray, w, h, gx0 + cc * cellW, gy0 + rr * cellH, cellW, cellH, tpl, microShifts);
           bytes[k] = m.sym; scores[k] = m.score; sumScore += m.score; if (m.score < minScore) minScore = m.score;
@@ -1056,7 +1101,9 @@ function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0, refCandOve
         return { ok: true, rect: r, meta: { ...meta, headerStyle }, calRows, cellW, cellH, compressed: !!(flags & FLAG_COMP), isFile: !!(flags & FLAG_FILE), multi: multiInfo, payload, rsFixed, rsSpec: rs ? rs.spec : '', avgConf: pass.avgConf, minConf: pass.minConf, timeMs: performance.now() - t0 };
       };
 
-      let p = matchAll(tps), v = verify(p);
+      let p = matchAll(tps);
+      if (!p) return { fail: bestFail, timedOut: true };
+      let v = verify(p);
       if (v.ok) return { res: v };
       if (!cal) {
         const adapted = new Float32Array(tps), sums = new Float32Array(256 * TLEN), cnts = new Int32Array(256);
@@ -1068,7 +1115,9 @@ function tryDecodeGrid(gray, w, h, r, meta, gridTop, headerStyle, t0, refCandOve
           const base = s * TLEN; for (let i = 0; i < TLEN; i++) sums[base + i] += cv[i];
         }
         for (let s = 0; s < 256; s++) if (cnts[s] > 0) adapted.set(normalizeFlatVec(sums.subarray(s * TLEN, (s + 1) * TLEN)), s * TLEN);
-        p = matchAll(adapted); v = verify(p);
+        p = matchAll(adapted);
+        if (!p) return { fail: bestFail, timedOut: true };
+        v = verify(p);
         if (v.ok) return { res: v };
       }
       bestFail = { ok: false, rect: r, meta: { ...meta, headerStyle }, avgConf: v.avgConf, minConf: v.minConf, reason: v.reason, timeMs: performance.now() - t0 };
@@ -1120,16 +1169,21 @@ function findBorderlessBarRects(gray, w, h) {
   return out;
 }
 
-function findBorderlessTextCands(gray, w, h) {
+function findBorderlessTextCands(gray, w, h, roi = null) {
   const inkThresh = 210;
-  let bx0 = w, bx1 = -1, by0 = h, by1 = -1;
-  for (let y = 0; y < h; y++) {
+  const rx0 = roi ? Math.max(0, Math.floor(roi.ix0) + 1) : 0;
+  const rx1 = roi ? Math.min(w - 1, Math.ceil(roi.ix1) - 1) : w - 1;
+  const ry0 = roi ? Math.max(0, Math.floor(roi.iy0) + 1) : 0;
+  const ry1 = roi ? Math.min(h - 1, Math.ceil(roi.iy1) - 1) : h - 1;
+  if (rx1 - rx0 < 100 || ry1 - ry0 < 20) return [];
+  let bx0 = rx1 + 1, bx1 = -1, by0 = ry1 + 1, by1 = -1;
+  for (let y = ry0; y <= ry1; y++) {
     const off = y * w; let cnt = 0;
-    for (let x = 0; x < w; x++) if (gray[off + x] < inkThresh) cnt++;
+    for (let x = rx0; x <= rx1; x++) if (gray[off + x] < inkThresh) cnt++;
     if (cnt >= 2) { if (by0 > y) by0 = y; by1 = y; }
   }
   if (by1 <= by0 || by1 - by0 < 20) return [];
-  for (let x = 0; x < w; x++) {
+  for (let x = rx0; x <= rx1; x++) {
     let cnt = 0;
     for (let y = by0; y <= by1; y++) if (gray[y * w + x] < inkThresh) cnt++;
     if (cnt >= 2) { if (bx0 > x) bx0 = x; bx1 = x; }
@@ -1166,10 +1220,20 @@ function findBorderlessTextCands(gray, w, h) {
     return { cw, px: bestPx, score: bestScore };
   };
   const tried = new Set();
-  for (const cw of [14, 16, 18, 20, 24]) { if (bw / cw >= 28 && bw / cw <= 260) { tried.add(cw); bestX.push(evalX(cw)); } }
-  for (let cw = 10; cw <= 34; cw += 0.5) {
-    if (tried.has(cw) || bw / cw < 28 || bw / cw > 260) continue;
-    bestX.push(evalX(cw));
+  let strongStd = false;
+  for (const cw of [12, 13, 14, 16, 18, 20, 24]) {
+    if (bw / cw >= 28 && bw / cw <= 260) {
+      tried.add(cw);
+      const e = evalX(cw);
+      bestX.push(e);
+      if (e.score >= 90) strongStd = true;
+    }
+  }
+  if (!strongStd) {
+    for (let cw = 10; cw <= 34; cw += (cw < 24 ? 0.5 : 1.0)) {
+      if (tried.has(cw) || bw / cw < 28 || bw / cw > 260) continue;
+      bestX.push(evalX(cw));
+    }
   }
   bestX.sort((a, b) => b.score - a.score);
   const cands = [];
@@ -1205,13 +1269,48 @@ function findBorderlessTextCands(gray, w, h) {
   return cands.slice(0, 8);
 }
 
-function tryTextGridCandidates(gray, w, h, r, cands, t0, customRefFn) {
+function alignTextHeaderPhase(gray, w, h, cr, cand, refTp, deadline) {
+  const probeK = Math.min(HDR_LEN_TEXT, 3);
+  const scoreAt = (dx, dy) => {
+    let s = 0;
+    for (let k = 0; k < probeK; k++) {
+      const rr = Math.floor(k / cand.cols), cc = k % cand.cols;
+      s += matchFlat(gray, w, h, cr.ix0 + dx + cc * cand.cellW, cr.iy0 + dy + rr * cand.cellH, cand.cellW, cand.cellH, refTp, null).score;
+    }
+    return s / probeK;
+  };
+  const dys = [0, 1.5, 1, 2, -1, 0.5, -0.5, 2.5, -1.5, 3, -2];
+  const topY = [];
+  for (const dy of dys) {
+    if (performance.now() > deadline) return null;
+    topY.push({ dy, s: scoreAt(0, dy) });
+  }
+  topY.sort((a, b) => b.s - a.s);
+  const dxs = [0, -0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2];
+  let bestDx = 0, bestDy = 0, bestS = -1;
+  for (const ty of topY.slice(0, 2)) {
+    for (const dx of dxs) {
+      if (performance.now() > deadline) return null;
+      const sc = scoreAt(dx, ty.dy);
+      if (sc > bestS) { bestS = sc; bestDx = dx; bestDy = ty.dy; }
+    }
+  }
+  return bestS >= 0.62 ? { dx: bestDx, dy: bestDy, score: bestS } : null;
+}
+
+function tryTextGridCandidates(gray, w, h, r, cands, t0, customRefFn, deadline = Infinity) {
   let bestFail = null;
-  for (const cand of cands) {
+  if (!cands || !cands.length) return { fail: null };
+  const topScore = cands[0].score;
+  const activeCands = (topScore !== undefined && topScore >= 60)
+    ? cands.filter((c, i) => i === 0 || (c.score !== undefined && c.score >= topScore * 0.4))
+    : cands;
+  // 2a. 先扫候选的「带校准行」（零字库光栅化，极快）
+  for (const cand of activeCands) {
+    if (performance.now() > deadline) return { fail: bestFail, timedOut: true };
     const cr = cand.rect || r;
     const shiftStep = Math.max(0.35, Math.min(1.0, cand.cellW / 24));
     const microShifts = [[-shiftStep,0],[shiftStep,0],[0,-shiftStep],[0,shiftStep]];
-    // 2a. 带校准行：直接用图片自带 256 字模读开头 6 字（跨字体通用！）
     const calRows = Math.ceil(256 / cand.cols);
     if (calRows < cand.rows) {
       const tps = new Float32Array(256 * TLEN);
@@ -1226,25 +1325,51 @@ function tryTextGridCandidates(gray, w, h, r, cands, t0, customRefFn) {
       }
       const meta = parseMetaBits(bytesToMetaBits(hBytes), HDR_LEN_TEXT);
       if (meta && meta.cal && meta.cols === cand.cols && calRows + meta.dataRows === cand.rows) {
-        const out = tryDecodeGrid(gray, w, h, cr, meta, cr.iy0, 'text', t0, null);
+        const out = tryDecodeGrid(gray, w, h, cr, meta, cr.iy0, 'text', t0, null, deadline);
         if (out.res) return { res: out.res };
         if (out.fail) bestFail = out.fail;
+        if (out.timedOut) return { fail: bestFail, timedOut: true };
       }
     }
-    // 2b. 无校准行：用离屏 Canvas 系统字体参考模板读开头 6 字（依次尝试标准/少笔画字典）
+  }
+  // 2b. 无校准行：用相位精修修正字体基线 ±2px 偏移
+  const cands2b = activeCands;
+  for (let ci = 0; ci < cands2b.length; ci++) {
+    const cand = cands2b[ci];
+    if (performance.now() > deadline) return { fail: bestFail, timedOut: true };
+    const cr = cand.rect || r;
+    const shiftStep = Math.max(0.35, Math.min(1.0, cand.cellW / 24));
+    const microShifts = [[-shiftStep,0],[shiftStep,0],[0,-shiftStep],[0,shiftStep]];
+    const allowAlign = (ci === 0) || (cand.score !== undefined && cand.score >= 30);
     for (const dictId of ['std', 'sparse']) {
+      if (performance.now() > deadline) return { fail: bestFail, timedOut: true };
       const refCands = getRefTemplateCandidates(cand.cellW, customRefFn, dictId);
       for (const refTp of refCands) {
-        const hBytes = new Uint8Array(HDR_LEN_TEXT);
-        for (let k = 0; k < HDR_LEN_TEXT; k++) {
-          const rr = Math.floor(k / cand.cols), cc = k % cand.cols;
-          hBytes[k] = matchFlat(gray, w, h, cr.ix0 + cc * cand.cellW, cr.iy0 + rr * cand.cellH, cand.cellW, cand.cellH, refTp, microShifts).sym;
+        if (performance.now() > deadline) return { fail: bestFail, timedOut: true };
+        const tryAt = (ar, shifts) => {
+          const hBytes = new Uint8Array(HDR_LEN_TEXT);
+          for (let k = 0; k < HDR_LEN_TEXT; k++) {
+            const rr = Math.floor(k / cand.cols), cc = k % cand.cols;
+            hBytes[k] = matchFlat(gray, w, h, ar.ix0 + cc * cand.cellW, ar.iy0 + rr * cand.cellH, cand.cellW, cand.cellH, refTp, shifts).sym;
+          }
+          const meta = parseMetaBits(bytesToMetaBits(hBytes), HDR_LEN_TEXT);
+          if (meta && !meta.cal && meta.dictId === dictId && meta.cols === cand.cols && meta.dataRows === cand.rows) {
+            return tryDecodeGrid(gray, w, h, ar, meta, ar.iy0, 'text', t0, refTp, deadline);
+          }
+          return null;
+        };
+        let out = tryAt(cr, microShifts);
+        if (!out && allowAlign) {
+          const al = alignTextHeaderPhase(gray, w, h, cr, cand, refTp, deadline);
+          if (al) {
+            const ar = { ...cr, ix0: cr.ix0 + al.dx, iy0: cr.iy0 + al.dy, ix1: cr.ix1 + al.dx, iy1: cr.iy1 + al.dy };
+            out = tryAt(ar, microShifts);
+          }
         }
-        const meta = parseMetaBits(bytesToMetaBits(hBytes), HDR_LEN_TEXT);
-        if (meta && !meta.cal && meta.dictId === dictId && meta.cols === cand.cols && meta.dataRows === cand.rows) {
-          const out = tryDecodeGrid(gray, w, h, cr, meta, cr.iy0, 'text', t0, refTp);
+        if (out) {
           if (out.res) return { res: out.res };
           if (out.fail) bestFail = out.fail;
+          if (out.timedOut) return { fail: bestFail, timedOut: true };
         }
       }
     }
@@ -1252,54 +1377,137 @@ function tryTextGridCandidates(gray, w, h, r, cands, t0, customRefFn) {
   return { fail: bestFail };
 }
 
-function decodeImageData(rgba, w, h, customRefFn) {
-  const t0 = performance.now();
-  const gray = computeGray(rgba, w, h);
-  let bestFail = null, firstRect = null;
+function decodeGrayPolar(gray, w, h, t0, customRefFn, theme, deadline) {
+  let bestFail = null, firstRect = null, timedOut = false;
+  const triedKeys = new Set();
 
   const tryRects = rects => {
-    for (const r of rects.slice(0, 6)) {
+    let checked = 0;
+    for (const r of rects) {
+      if (checked >= 6 || performance.now() > deadline) { if (performance.now() > deadline) timedOut = true; break; }
+      const rKey = `${Math.round(r.ix0 / 4)},${Math.round(r.iy0 / 4)},${Math.round(r.ix1 / 4)},${Math.round(r.iy1 / 4)}`;
+      if (triedKeys.has(rKey)) continue;
+      triedKeys.add(rKey); checked++;
       if (!firstRect) firstRect = r;
+      // 极性快筛：若框内主体仍偏暗（< 105），说明极性相反（如大白边截图里的黑底矩阵），直接跳过交由反色 pass
+      {
+        let iSum = 0, iCnt = 0;
+        const gx0 = Math.max(0, Math.floor(r.ix0) + 1), gx1 = Math.min(w - 1, Math.floor(r.ix1) - 1);
+        const gy0 = Math.max(0, Math.floor(r.iy0) + 1), gy1 = Math.min(h - 1, Math.floor(r.iy1) - 1);
+        const sx = Math.max(1, Math.floor((gx1 - gx0) / 16)), sy = Math.max(1, Math.floor((gy1 - gy0) / 8));
+        if (gx1 > gx0 && gy1 > gy0) {
+          for (let y = gy0; y <= gy1; y += sy) for (let x = gx0; x <= gx1; x += sx) { iSum += gray[y * w + x]; iCnt++; }
+          if (iCnt >= 8 && iSum / iCnt < 105) continue;
+        }
+      }
       // 1. 优先条码头（兼容所有旧图）
       const sep = findMetaSeparator(gray, w, h, r);
       if (sep) {
         const meta = readMetaFromRect(gray, w, h, r, sep);
         if (meta) {
-          const out = tryDecodeGrid(gray, w, h, r, meta, sep.sepBot, 'bar', t0, (customRefFn && !meta.cal) ? customRefFn((r.ix1 - r.ix0) / meta.cols, meta.dictId)[0] : null);
-          if (out.res) return out.res;
-          if (out.fail) bestFail = out.fail;
+          const out = tryDecodeGrid(gray, w, h, r, meta, sep.sepBot, 'bar', t0, (customRefFn && !meta.cal) ? customRefFn((r.ix1 - r.ix0) / meta.cols, meta.dictId)[0] : null, deadline);
+          if (out.res) return { ...out.res, theme };
+          if (out.fail) bestFail = { ...out.fail, theme };
+          if (out.timedOut) { timedOut = true; break; }
           continue;
         }
       }
-      // 2. 纯文本头模式
-      const out = tryTextGridCandidates(gray, w, h, r, detectSquareTextGrid(gray, w, h, r), t0, customRefFn);
-      if (out.res) return out.res;
-      if (out.fail) bestFail = out.fail;
+      // 2. 容器内裁安静区（如白边截图包裹的无边框黑底矩阵）——周期得分强时优先尝试
+      let roiTried = false, cachedRoiCands = null;
+      if (checked <= 2 && performance.now() < deadline) {
+        cachedRoiCands = findBorderlessTextCands(gray, w, h, r);
+        if (cachedRoiCands.length && cachedRoiCands[0].score >= 60) {
+          const r2Key = `${Math.round(cachedRoiCands[0].rect.ix0 / 4)},${Math.round(cachedRoiCands[0].rect.iy0 / 4)},${Math.round(cachedRoiCands[0].rect.ix1 / 4)},${Math.round(cachedRoiCands[0].rect.iy1 / 4)}`;
+          if (r2Key !== rKey && !triedKeys.has(r2Key)) {
+            triedKeys.add(r2Key); roiTried = true;
+            const outRoi = tryTextGridCandidates(gray, w, h, cachedRoiCands[0].rect, cachedRoiCands, t0, customRefFn, deadline);
+            if (outRoi.res) return { ...outRoi.res, theme };
+            if (outRoi.fail) bestFail = { ...outRoi.fail, theme };
+            if (outRoi.timedOut) { timedOut = true; break; }
+          }
+        }
+      }
+      // 3. 纯文本头模式（带实体框）
+      const out = tryTextGridCandidates(gray, w, h, r, detectSquareTextGrid(gray, w, h, r), t0, customRefFn, deadline);
+      if (out.res) return { ...out.res, theme };
+      if (out.fail) bestFail = { ...out.fail, theme };
+      if (out.timedOut) { timedOut = true; break; }
+      // 4. 容器框低分兜底（复用缓存结果，避免重复投影）
+      if (!roiTried && cachedRoiCands && cachedRoiCands.length && performance.now() < deadline) {
+        const r2Key = `${Math.round(cachedRoiCands[0].rect.ix0 / 4)},${Math.round(cachedRoiCands[0].rect.iy0 / 4)},${Math.round(cachedRoiCands[0].rect.ix1 / 4)},${Math.round(cachedRoiCands[0].rect.iy1 / 4)}`;
+        if (r2Key !== rKey && !triedKeys.has(r2Key)) {
+          triedKeys.add(r2Key);
+          const outRoi = tryTextGridCandidates(gray, w, h, cachedRoiCands[0].rect, cachedRoiCands, t0, customRefFn, deadline);
+          if (outRoi.res) return { ...outRoi.res, theme };
+          if (outRoi.fail) bestFail = { ...outRoi.fail, theme };
+          if (outRoi.timedOut) { timedOut = true; break; }
+        }
+      }
     }
     return null;
   };
 
-  // Pass 1: 黑框
-  const r1 = tryRects(findOuterBlackRects(gray, w, h, 120));
-  if (r1) return r1;
+  // Pass 1: 黑框（暗底反色后为白框）
+  const r1 = tryRects(findOuterBlackRects(gray, w, h, 120, deadline));
+  if (r1) return { res: r1 };
+  if (timedOut || performance.now() > deadline) return { res: null, fail: bestFail, firstRect, timedOut: true };
 
-  // Pass 2: 1px 浅灰框（#94a3b8，亮度约 161）
-  const r2 = tryRects(findOuterBlackRects(gray, w, h, 205));
-  if (r2) return r2;
+  // Pass 2: 1px 浅灰框（#94a3b8 亮度约 161；暗底 #556275 反色后约 159）
+  const r2 = tryRects(findOuterBlackRects(gray, w, h, 205, deadline));
+  if (r2) return { res: r2 };
+  if (timedOut || performance.now() > deadline) return { res: null, fail: bestFail, firstRect, timedOut: true };
 
   // Pass 3: 无边框裸汉字（先试条码分隔线，再试纯文本白缝周期投影）
   const r3 = tryRects(findBorderlessBarRects(gray, w, h));
-  if (r3) return r3;
+  if (r3) return { res: r3 };
+  if (timedOut || performance.now() > deadline) return { res: null, fail: bestFail, firstRect, timedOut: true };
 
   const blText = findBorderlessTextCands(gray, w, h);
   if (blText.length) {
     if (!firstRect) firstRect = blText[0].rect;
-    const out = tryTextGridCandidates(gray, w, h, blText[0].rect, blText, t0, customRefFn);
-    if (out.res) return out.res;
-    if (out.fail) bestFail = out.fail;
+    const out = tryTextGridCandidates(gray, w, h, blText[0].rect, blText, t0, customRefFn, deadline);
+    if (out.res) return { res: { ...out.res, theme } };
+    if (out.fail) bestFail = { ...out.fail, theme };
+    if (out.timedOut) timedOut = true;
   }
 
-  if (!firstRect) return { ok: false, reason: '未检测到外框或有效汉字阵列（请确保文字清晰、四周保留少量白边）', timeMs: performance.now() - t0 };
+  return { res: null, fail: bestFail, firstRect, timedOut };
+}
+
+function decodeImageData(rgba, w, h, customRefFn, budgetMs = 3000) {
+  const t0 = performance.now(), deadline = t0 + budgetMs;
+  const polarBudget = Math.max(1200, Math.floor(budgetMs * 0.55));
+  const gray = computeGray(rgba, w, h);
+  const step = Math.max(1, Math.floor(gray.length / 4000));
+  let sum = 0, cnt = 0;
+  for (let i = 0; i < gray.length; i += step) { sum += gray[i]; cnt++; }
+  const meanGray = cnt ? sum / cnt : 255;
+
+  let invGray = null;
+  const getInv = () => {
+    if (!invGray) {
+      invGray = new Float32Array(gray.length);
+      for (let i = 0; i < gray.length; i++) invGray[i] = 255 - gray[i];
+    }
+    return invGray;
+  };
+  const order = meanGray < 128
+    ? [{ getG: getInv, theme: 'dark' }, { getG: () => gray, theme: 'light' }]
+    : [{ getG: () => gray, theme: 'light' }, { getG: getInv, theme: 'dark' }];
+
+  let bestFail = null, firstRect = null, timedOut = false;
+  for (const pass of order) {
+    const passDeadline = Math.min(deadline, performance.now() + polarBudget);
+    if (performance.now() > deadline) { timedOut = true; break; }
+    const out = decodeGrayPolar(pass.getG(), w, h, t0, customRefFn, pass.theme, passDeadline);
+    if (out.res) return out.res;
+    if (!firstRect && out.firstRect) firstRect = out.firstRect;
+    if (out.fail && (!bestFail || (out.fail.avgConf || 0) > (bestFail.avgConf || 0))) bestFail = out.fail;
+    if (out.timedOut) timedOut = true;
+  }
+
+  if (timedOut) return bestFail || { ok: false, rect: firstRect, timedOut: true, reason: '识别超时（未在画面中找到有效汉字矩阵，请裁剪至只保留矩阵与少量边距）', timeMs: performance.now() - t0 };
+  if (!firstRect) return { ok: false, reason: '未检测到外框或有效汉字阵列（请确保文字清晰、四周保留少量白边或黑边）', timeMs: performance.now() - t0 };
   return bestFail || { ok: false, rect: firstRect, reason: '已定位区域，但未识别出有效元信息（条码或纯文本头）', timeMs: performance.now() - t0 };
 }
 
@@ -1360,7 +1568,7 @@ document.getElementById('dictCopyRawBtn').onclick = async () => { const dc = get
 // 编码 UI
 const encInput = document.getElementById('encInput'), encFile = document.getElementById('encFile'), encFileBanner = document.getElementById('encFileBanner');
 const encDict = document.getElementById('encDict'), encFont = document.getElementById('encFont'), encCell = document.getElementById('encCell'), encBold = document.getElementById('encBold');
-const encHeader = document.getElementById('encHeader'), encBorder = document.getElementById('encBorder'), encCal = document.getElementById('encCal');
+const encHeader = document.getElementById('encHeader'), encBorder = document.getElementById('encBorder'), encTheme = document.getElementById('encTheme'), encCal = document.getElementById('encCal');
 const encEcc = document.getElementById('encEcc'), encCols = document.getElementById('encCols'), encSplit = document.getElementById('encSplit'), encComp = document.getElementById('encComp');
 const encStatus = document.getElementById('encStatus'), encCompPill = document.getElementById('encCompPill'), encSpecPill = document.getElementById('encSpecPill');
 const encCopyTxt = document.getElementById('encCopyTxt'), encSavePng = document.getElementById('encSavePng'), encSaveAllPng = document.getElementById('encSaveAllPng'), encZen = document.getElementById('encZen');
@@ -1368,7 +1576,7 @@ const encPager = document.getElementById('encPager'), encPrevPage = document.get
 const encCanvas = document.getElementById('encCanvas'), encEmpty = document.getElementById('encEmpty');
 const encInFoot = document.getElementById('encInFoot'), encOutName = document.getElementById('encOutName');
 const encOutFootLeft = document.getElementById('encOutFootLeft'), encOutFootRight = document.getElementById('encOutFootRight');
-let encFileState = null, encLastBase = 'text', encLastTxt = '', encSeq = 0, encTimer = null;
+let encFileState = null, encLastBase = 'text', encFullTxt = '', encSeq = 0, encTimer = null;
 let encPages = [], encPageIdx = 0, encRenderOpts = null;
 
 function setEncFile(file) {
@@ -1390,16 +1598,11 @@ function renderEncPage(idx, toastNav = false) {
   if (!encPages.length || !encRenderOpts) return;
   encPageIdx = Math.max(0, Math.min(encPages.length - 1, idx));
   const pg = encPages[encPageIdx];
-  const { ecc, cellSize, fontFamily, bold, headerStyle, borderStyle, useCal, dictId, rawBytesLen, payloadLen, compressed } = encRenderOpts;
+  const { ecc, cellSize, fontFamily, bold, headerStyle, borderStyle, theme, useCal, dictId, rawBytesLen, rawChars, payloadLen, compressed } = encRenderOpts;
   const dc = DICTS[dictId] || DICTS.std;
-  const { pw, ph, calRows } = renderMatrixToCanvas(encCanvas, pg.wire, pg.cols, pg.dataRows, ecc, cellSize, fontFamily, bold, headerStyle, useCal, borderStyle, dc.id);
+  document.body.classList.toggle('dark-out', theme === 'dark');
+  const { pw, ph, calRows } = renderMatrixToCanvas(encCanvas, pg.wire, pg.cols, pg.dataRows, ecc, cellSize, fontFamily, bold, headerStyle, useCal, borderStyle, dc.id, theme);
   encEmpty.classList.add('hidden'); encCanvas.classList.remove('hidden');
-  const lines = [];
-  for (let i = 0; i < pg.wire.length; i += pg.cols) {
-    let s = ''; for (let j = i; j < Math.min(pg.wire.length, i + pg.cols); j++) s += dc.str[pg.wire[j]];
-    lines.push(s);
-  }
-  encLastTxt = lines.join('\n');
 
   const multi = encPages.length > 1;
   encPager.classList.toggle('hidden', !multi); encSaveAllPng.classList.toggle('hidden', !multi);
@@ -1411,14 +1614,15 @@ function renderEncPage(idx, toastNav = false) {
   const ratio = rawBytesLen > 0 ? `${((payloadLen / rawBytesLen) * 100).toFixed(1)}%` : '100%';
   encStatus.className = 'pill ok'; encStatus.textContent = multi ? `已生成 ${encPages.length} 帧` : '已生成';
   encCompPill.classList.remove('hidden'); encCompPill.className = compressed ? 'pill ok' : 'pill';
-  encCompPill.textContent = compressed ? `原 ${fmtBytes(rawBytesLen)} → 压缩 ${fmtBytes(payloadLen)} (${ratio})` : `原 ${fmtBytes(rawBytesLen)} · 未压缩`;
+  const origLbl = rawChars > 0 ? `${rawChars.toLocaleString()} 字 (${fmtBytes(rawBytesLen)})` : fmtBytes(rawBytesLen);
+  encCompPill.textContent = compressed ? `原 ${origLbl} → 压缩 ${fmtBytes(payloadLen)} (${ratio})` : `原 ${origLbl} · 未压缩`;
 
   const vp = getTargetViewport(), overH = ph > vp.h, overW = pw > vp.w;
   encSpecPill.classList.remove('hidden'); encSpecPill.className = (overH || overW) ? 'pill warn' : 'pill';
   const warnTxt = overH && overW ? ' · 超屏宽/高' : overH ? ' · 超屏高' : overW ? ' · 超屏宽' : '';
   encSpecPill.textContent = `${multi ? `第${encPageIdx + 1}/${encPages.length}帧 · ` : ''}${pg.cols}×${pg.dataRows} · ${pg.wire.length.toLocaleString()}字 · ${pw}×${ph}px${warnTxt}`;
   const calTxt = useCal ? `校准 <b>${calRows}</b> 行` : '无校准行';
-  encOutFootRight.innerHTML = `${dc.short} · ${headerStyle === 'text' ? '纯文本头' : '条码头'} · ${borderLabel(borderStyle)} · ${calTxt} · 单格 <b>${cellSize}×${cellSize}px</b> · 图像 <b>${pw}×${ph}px</b>`;
+  encOutFootRight.innerHTML = `${dc.short} · ${theme === 'dark' ? '黑底白字 · ' : ''}${headerStyle === 'text' ? '纯文本头' : '条码头'} · ${borderLabel(borderStyle)} · ${calTxt} · 单格 <b>${cellSize}×${cellSize}px</b> · 图像 <b>${pw}×${ph}px</b>`;
   encCopyTxt.disabled = encSavePng.disabled = encZen.disabled = false;
   if (toastNav && multi) showToast(`第 ${encPageIdx + 1} / ${encPages.length} 帧（←/→/滚轮 翻页）`, 900);
 }
@@ -1427,18 +1631,19 @@ async function refreshEncode() {
   const seq = ++encSeq;
   const ecc = encEcc.value, colsCfg = encCols.value, cellSize = Number(encCell.value) || 16;
   const dictId = encDict.value === 'sparse' ? 'sparse' : 'std';
-  const fontFamily = encFont.value, bold = encBold.checked, headerStyle = encHeader.value === 'text' ? 'text' : 'bar', borderStyle = (encBorder.value === 'gray' || encBorder.value === 'none') ? encBorder.value : 'black', useCal = encCal.checked, autoSplit = encSplit.checked, useComp = encComp.checked;
+  const fontFamily = encFont.value, bold = encBold.checked, headerStyle = encHeader.value === 'text' ? 'text' : 'bar', borderStyle = (encBorder.value === 'gray' || encBorder.value === 'none') ? encBorder.value : 'black', theme = encTheme.value === 'dark' ? 'dark' : 'light', useCal = encCal.checked, autoSplit = encSplit.checked, useComp = encComp.checked;
   const rs = ecc !== 'none' ? RS_MODES[ecc] : null;
   encOutFootLeft.innerHTML = rs ? `GF(256) · <b>${rs.spec} 每 255 字修 ${rs.maxFix} 字</b>` : '<b>CRC32 仅检错</b>';
 
-  let rawBytes, isFile = false, baseName = 'text';
+  let rawBytes, rawChars = 0, isFile = false, baseName = 'text';
   if (encFileState) {
     isFile = true; baseName = encFileState.name; rawBytes = encFileState.bytes;
-    encInFoot.innerHTML = `模式：<b>文件</b> · ${fmtBytes(rawBytes.length)}`;
+    if (isProbablyUtf8Text(rawBytes)) rawChars = new TextDecoder().decode(rawBytes).length;
+    encInFoot.innerHTML = rawChars > 0 ? `模式：<b>文件</b> · ${rawChars.toLocaleString()} 字 / ${fmtBytes(rawBytes.length)}` : `模式：<b>文件</b> · ${fmtBytes(rawBytes.length)}`;
   } else {
     const txt = encInput.value;
     if (!txt) {
-      encLastTxt = ''; encPages = []; encPageIdx = 0; encRenderOpts = null;
+      encFullTxt = ''; encPages = []; encPageIdx = 0; encRenderOpts = null;
       encCanvas.classList.add('hidden'); encEmpty.classList.remove('hidden');
       encPager.classList.add('hidden'); encSaveAllPng.classList.add('hidden'); encSavePng.textContent = '下载 PNG';
       encStatus.className = 'pill'; encStatus.textContent = '输入文本或拖入文件';
@@ -1448,6 +1653,7 @@ async function refreshEncode() {
       return;
     }
     rawBytes = new TextEncoder().encode(txt);
+    rawChars = txt.length;
     encInFoot.innerHTML = `模式：<b>文本</b> · ${txt.length.toLocaleString()} 字 / ${fmtBytes(rawBytes.length)}`;
   }
   encLastBase = baseName;
@@ -1492,11 +1698,15 @@ async function refreshEncode() {
       encPages.push({ wire: w, cols: pageCols, dataRows: Math.ceil((hdrLen + w.length) / pageCols) });
     }
   }
-  encRenderOpts = { ecc, cellSize, fontFamily, bold, headerStyle, borderStyle, useCal, dictId, rawBytesLen: rawBytes.length, payloadLen: payload.length, compressed };
+  const dcFull = DICTS[dictId] || DICTS.std;
+  let fullStr = '';
+  for (let i = 0; i < sWire.length; i++) fullStr += dcFull.str[sWire[i]];
+  encFullTxt = fullStr;
+  encRenderOpts = { ecc, cellSize, fontFamily, bold, headerStyle, borderStyle, theme, useCal, dictId, rawBytesLen: rawBytes.length, rawChars, payloadLen: payload.length, compressed };
   renderEncPage(Math.min(prevPage, encPages.length - 1), false);
 }
 
-const PREF_KEYS = { dict: 'qr_cnm_dict', font: 'qr_cnm_font', cell: 'qr_cnm_cell', bold: 'qr_cnm_bold', header: 'qr_cnm_header', border: 'qr_cnm_border', cal: 'qr_cnm_cal', ecc: 'qr_cnm_ecc', cols: 'qr_cnm_cols', split: 'qr_cnm_split', comp: 'qr_cnm_comp' };
+const PREF_KEYS = { dict: 'qr_cnm_dict', font: 'qr_cnm_font', cell: 'qr_cnm_cell', bold: 'qr_cnm_bold', header: 'qr_cnm_header', border: 'qr_cnm_border', theme: 'qr_cnm_theme', cal: 'qr_cnm_cal', ecc: 'qr_cnm_ecc', cols: 'qr_cnm_cols', split: 'qr_cnm_split', comp: 'qr_cnm_comp' };
 function loadPrefs() {
   try {
     const dk = localStorage.getItem(PREF_KEYS.dict); if (dk && [...encDict.options].some(o => o.value === dk)) encDict.value = dk;
@@ -1505,6 +1715,7 @@ function loadPrefs() {
     const b = localStorage.getItem(PREF_KEYS.bold); if (b === '0' || b === '1') encBold.checked = b === '1';
     const hd = localStorage.getItem(PREF_KEYS.header); if (hd && [...encHeader.options].some(o => o.value === hd)) encHeader.value = hd;
     const bd = localStorage.getItem(PREF_KEYS.border); if (bd && [...encBorder.options].some(o => o.value === bd)) encBorder.value = bd;
+    const th = localStorage.getItem(PREF_KEYS.theme); if (th && [...encTheme.options].some(o => o.value === th)) encTheme.value = th;
     const cl = localStorage.getItem(PREF_KEYS.cal); if (cl === '0' || cl === '1') encCal.checked = cl === '1';
     const e = localStorage.getItem(PREF_KEYS.ecc); if (e && [...encEcc.options].some(o => o.value === e)) encEcc.value = e;
     const co = localStorage.getItem(PREF_KEYS.cols); if (co && [...encCols.options].some(o => o.value === co)) encCols.value = co;
@@ -1516,13 +1727,13 @@ function savePrefs() {
   try {
     localStorage.setItem(PREF_KEYS.dict, encDict.value); localStorage.setItem(PREF_KEYS.font, encFont.value); localStorage.setItem(PREF_KEYS.cell, encCell.value);
     localStorage.setItem(PREF_KEYS.bold, encBold.checked ? '1' : '0'); localStorage.setItem(PREF_KEYS.header, encHeader.value);
-    localStorage.setItem(PREF_KEYS.border, encBorder.value); localStorage.setItem(PREF_KEYS.cal, encCal.checked ? '1' : '0'); localStorage.setItem(PREF_KEYS.ecc, encEcc.value);
+    localStorage.setItem(PREF_KEYS.border, encBorder.value); localStorage.setItem(PREF_KEYS.theme, encTheme.value); localStorage.setItem(PREF_KEYS.cal, encCal.checked ? '1' : '0'); localStorage.setItem(PREF_KEYS.ecc, encEcc.value);
     localStorage.setItem(PREF_KEYS.cols, encCols.value); localStorage.setItem(PREF_KEYS.split, encSplit.checked ? '1' : '0');
     localStorage.setItem(PREF_KEYS.comp, encComp.checked ? '1' : '0');
   } catch {}
 }
 const onParamChange = () => { savePrefs(); refreshEncode(); };
-[encDict, encFont, encCell, encBold, encHeader, encBorder, encCal, encEcc, encCols, encSplit, encComp].forEach(el => el.onchange = onParamChange);
+[encDict, encFont, encCell, encBold, encHeader, encBorder, encTheme, encCal, encEcc, encCols, encSplit, encComp].forEach(el => el.onchange = onParamChange);
 document.getElementById('encPick').onclick = () => encFile.click();
 document.getElementById('encFileSwitch').onclick = () => encFile.click();
 document.getElementById('encFileRemove').onclick = () => { clearEncFile(); refreshEncode(); };
@@ -1531,7 +1742,7 @@ document.getElementById('encClear').onclick = () => { encInput.value = ''; clear
 encInput.addEventListener('input', scheduleEncode);
 encPrevPage.onclick = () => renderEncPage(encPageIdx - 1, false);
 encNextPage.onclick = () => renderEncPage(encPageIdx + 1, false);
-encCopyTxt.onclick = async () => { if (encLastTxt) showToast(await copyTextSafe(encLastTxt) ? '已复制当前帧汉字' : '复制失败'); };
+encCopyTxt.onclick = async () => { if (encFullTxt) showToast(await copyTextSafe(encFullTxt) ? `已复制全部汉字（${encFullTxt.length.toLocaleString()} 字）` : '复制失败'); };
 encSavePng.onclick = () => {
   if (encCanvas.classList.contains('hidden')) return;
   const name = encPages.length > 1 ? `${encLastBase}_p${encPageIdx + 1}.png` : `${encLastBase}_cnm.png`;
@@ -1573,11 +1784,11 @@ encSaveAllPng.onclick = async () => {
   encSaveAllPng.disabled = true;
   try {
     const tmp = document.createElement('canvas');
-    const { ecc, cellSize, fontFamily, bold, headerStyle, borderStyle, useCal, dictId } = encRenderOpts;
+    const { ecc, cellSize, fontFamily, bold, headerStyle, borderStyle, theme, useCal, dictId } = encRenderOpts;
     const padW = String(encPages.length).length, files = [];
     for (let i = 0; i < encPages.length; i++) {
       const pg = encPages[i];
-      renderMatrixToCanvas(tmp, pg.wire, pg.cols, pg.dataRows, ecc, cellSize, fontFamily, bold, headerStyle, useCal, borderStyle, dictId);
+      renderMatrixToCanvas(tmp, pg.wire, pg.cols, pg.dataRows, ecc, cellSize, fontFamily, bold, headerStyle, useCal, borderStyle, dictId, theme);
       files.push({ name: `${encLastBase}_p${String(i + 1).padStart(padW, '0')}.png`, data: await canvasToPngBytes(tmp) });
     }
     const zipBlob = buildZipStore(files);
@@ -1867,7 +2078,6 @@ async function finishDecodedPayload(fullPayload, { compressed, isFile, res, isMu
       lastDecText = new TextDecoder().decode(fbytes); decOutput.value = lastDecText;
       decTextCard.classList.remove('hidden'); decPreviewMeta.textContent = `${lastDecText.length.toLocaleString()} 字符`; decCopyBtn.disabled = false;
     } else { lastDecText = ''; decTextCard.classList.add('hidden'); decCopyBtn.disabled = true; }
-    if (isFile) decDl.click();
   } catch (err) { decStatus.className = 'pill err'; decStatus.textContent = `解包失败: ${err.message}`; }
 }
 
@@ -1881,8 +2091,10 @@ function handleDecodeImage(file) {
         URL.revokeObjectURL(url);
         const w = img.naturalWidth, h = img.naturalHeight;
         decCanvas.width = w; decCanvas.height = h; decCtx.drawImage(img, 0, 0);
-        const res = decodeImageData(decCtx.getImageData(0, 0, w, h).data, w, h);
         decDrop.classList.add('hidden'); decTextPane.classList.add('hidden'); decPreviewWrap.classList.remove('hidden'); decSide.classList.remove('hidden');
+        decStatus.className = 'pill'; decStatus.textContent = '正在识别…';
+        await new Promise(r => setTimeout(r, 16));
+        const res = decodeImageData(decCtx.getImageData(0, 0, w, h).data, w, h);
         if (res.rect) {
           decCtx.strokeStyle = res.ok ? '#16a34a' : '#dc2626';
           decCtx.lineWidth = Math.max(2, Math.round(Math.min(w, h) / 280));
@@ -1901,7 +2113,8 @@ function handleDecodeImage(file) {
         const dictLbl = (DICTS[res.meta.dictId] || DICTS.std).label;
         const hdrLbl = res.meta.headerStyle === 'text' ? '文本头' : '条码头';
         const calLbl = res.meta.cal ? `${res.calRows}行校准` : '无校准行';
-        document.getElementById('rSpec').textContent = `${dictLbl} · ${hdrLbl} · ${res.meta.cols}×${res.meta.dataRows} (${res.meta.wireLen}字 · ${calLbl})`;
+        const themeLbl = res.theme === 'dark' ? '黑底白字 · ' : '';
+        document.getElementById('rSpec').textContent = `${dictLbl} · ${themeLbl}${hdrLbl} · ${res.meta.cols}×${res.meta.dataRows} (${res.meta.wireLen}字 · ${calLbl})`;
         document.getElementById('rConf').textContent = `均 ${(res.avgConf*100).toFixed(1)}% / 低 ${(res.minConf*100).toFixed(1)}%`;
         const rEcc = document.getElementById('rEcc');
         if (res.meta.ecc === 'none') { rEcc.textContent = '仅检错（无 RS）'; rEcc.style.color = 'var(--text-3)'; }

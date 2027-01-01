@@ -17,9 +17,19 @@ if (fs.existsSync(cfgPath)) { delete require.cache[require.resolve(cfgPath)]; us
 const CFG = {
   dict: 'std', ecc: 'light', cols: 'auto', cellSize: 16,
   fontFamily: '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "SimHei", sans-serif',
-  bold: false, header: 'bar', border: 'black', cal: true, maxRows: 0, compress: true, exportPng: true, pngMaxWidth: 1900, pngMaxHeight: 900, exportTxt: true, output: '', includeSpecInName: false, debug: false,
+  bold: false, header: 'bar', border: 'black', cal: true, theme: 'light', maxRows: 0, compress: true,
+  pngMaxWidth: 1900, pngMaxHeight: 900, output: '', includeSpecInName: false, debug: false,
   ...userCfg,
 };
+const VALID_OUTPUTS = ['txt', 'html', 'png'];
+function parseOutputsList(val) {
+  const arr = Array.isArray(val) ? val : String(val).split(',');
+  const list = [...new Set(arr.map(x => String(x || '').trim().toLowerCase()).filter(Boolean))];
+  const bad = list.filter(x => !VALID_OUTPUTS.includes(x));
+  if (bad.length) return { error: `outputs 仅支持 ${VALID_OUTPUTS.join('/')}，发现无效项: ${bad.join(', ')}` };
+  if (!list.length) return { error: `outputs 不能为空，可选值为 ${VALID_OUTPUTS.join('/')}` };
+  return { set: new Set(list) };
+}
 
 const HANZI_DICT = '云风水火心手牙毛牛车书文方尺互瓦片反欠公分六井丹比为冬永东北左正平布石头皮龙民兄可司击卡包半立主生田白禾乐发丝台号外耳西衣血老网州产克男告含坐声走足身角弟秀赤豆谷雨青鱼虎果画奇奔单金国周垂夜尚幸武星春南重面音食首香骨美型点前勇冒弯总省高夏乘旁桌拿笑留真爱热拳益盐盾衰蚕素瓷扇展瓶胸脑肚江海泉冰冷安宝家花草茶松桥把折指信保妈姐姑过近迎床府厚快怕说读红线纸钢铁钟狗狼鸡鸭张切剑贵队阳军空竹笔米粉华羽色羊灰灯门问航班球山岩岸城加动往得病改放故双站饭饼孩师带建虾法话享思厅升医印围充鬼麦瓜世协串亚共具典能兔条乱求册卷觉刷';
 const HANZI_DICT_SPARSE = '十人乃七了八九儿厂久飞习乡寸广之山么万上凡夕小女口卫叉以父化队斗不引办孔公幻允少水贝分区双瓦介反火毛今仓书六牛风无比匀仍午尺开打业召必乐印世圣对丛仗纠功冬包旧汇节布处幼瓜讨奶加叫丙发正写本母匆孕丘占兰归穴巧龙议左边饥闪只仙犯同决壮吃式吸肉劣巡纤帆场权冰华记孙夸爷论众似长迈羽伏延名创闯农朵灯西齐协次企江划达件芝师旬尽州宅忙传阶托列老迅戏杂约观如刘讲访伞优红月尘危轨休份伐导军岂多行灰兆执灿邻沉没花我沙呀足改豆汽识纳先玛补形连张私评抗序买但壳秀护纽妙吧严伸针戒兵何陈李驴余投判扶鸡吹应返究纹妥灵抓灾角纯诉岛苍财均违';
@@ -150,6 +160,7 @@ foreach ($j in $jobs) {
   $isText = ([string]$j.header -eq 'text')
   $bd = [string]$j.border
   $useCal = [bool]$j.cal
+  $isDark = ([string]$j.theme -eq 'dark')
   $calRows = if ($useCal) { [int][Math]::Ceiling(256.0 / $cols) } else { 0 }
   $Q = 6
   $B = if ($bd -eq 'none') { 0 } elseif ($bd -eq 'gray') { 1 } elseif ($isText) { 2 } else { 4 }
@@ -161,11 +172,15 @@ foreach ($j in $jobs) {
   $ph = $gh + ($Q + $B) * 2 + $MH + $SH
   $bmp = New-Object System.Drawing.Bitmap($pw, $ph, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.Clear([System.Drawing.Color]::White)
+  $bgColor = if ($isDark) { [System.Drawing.Color]::Black } else { [System.Drawing.Color]::White }
+  $g.Clear($bgColor)
   $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-  $black = [System.Drawing.Brushes]::Black
+  $fgBrush = if ($isDark) { [System.Drawing.Brushes]::White } else { [System.Drawing.Brushes]::Black }
   if ($B -gt 0) {
-    $bBrush = if ($bd -eq 'gray') { New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(148, 163, 184)) } else { $black }
+    $bBrush = if ($bd -eq 'gray') {
+      if ($isDark) { New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(85, 98, 117)) }
+      else { New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(148, 163, 184)) }
+    } else { $fgBrush }
     $g.FillRectangle($bBrush, $Q, $Q, $pw - 2*$Q, $B)
     $g.FillRectangle($bBrush, $Q, $ph - $Q - $B, $pw - 2*$Q, $B)
     $g.FillRectangle($bBrush, $Q, $Q, $B, $ph - 2*$Q)
@@ -179,10 +194,10 @@ foreach ($j in $jobs) {
       if ($mb[$i] -eq 1) {
         $sx = $ix + [int][Math]::Round((($i + 1) * $iw) / 50.0)
         $ex = $ix + [int][Math]::Round((($i + 2) * $iw) / 50.0)
-        $g.FillRectangle($black, $sx, $iy, $ex - $sx, $MH)
+        $g.FillRectangle($fgBrush, $sx, $iy, $ex - $sx, $MH)
       }
     }
-    $g.FillRectangle($black, $ix, $iy + $MH, $iw, $SH)
+    $g.FillRectangle($fgBrush, $ix, $iy + $MH, $iw, $SH)
     $gy = $iy + $MH + $SH
   }
   $style = if ([bool]$j.bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
@@ -195,14 +210,14 @@ foreach ($j in $jobs) {
     for ($s = 0; $s -lt 256; $s++) {
       $r = [int][Math]::Floor($s / $cols); $c = $s % $cols
       $rect = New-Object System.Drawing.RectangleF(($ix + $c * $cell), ($gy + $r * $cell), $cell, $cell)
-      $g.DrawString([string]$dict[$s], $font, $black, $rect, $sf)
+      $g.DrawString([string]$dict[$s], $font, $fgBrush, $rect, $sf)
     }
   }
   $stream = [int[]]$j.stream
   for ($k = 0; $k -lt $stream.Length; $k++) {
     $r = $calRows + [int][Math]::Floor($k / $cols); $c = $k % $cols
     $rect = New-Object System.Drawing.RectangleF(($ix + $c * $cell), ($gy + $r * $cell), $cell, $cell)
-    $g.DrawString([string]$dict[$stream[$k]], $font, $black, $rect, $sf)
+    $g.DrawString([string]$dict[$stream[$k]], $font, $fgBrush, $rect, $sf)
   }
   $bmp.Save([string]$j.outPath, [System.Drawing.Imaging.ImageFormat]::Png)
   $font.Dispose(); $sf.Dispose(); $g.Dispose(); $bmp.Dispose()
@@ -234,10 +249,15 @@ function buildStandaloneHtml(title, initCfg) {
 .pill{padding:2px 8px;border-radius:999px;background:#f0fdfa;border:1px solid #99f6e4;color:#0f766e;font-family:Consolas,monospace;font-size:11.5px}
 .stage{flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;background:#fff}
 canvas{display:block;max-width:none;max-height:none;width:auto;height:auto;margin:auto;cursor:pointer}
+body.dark,body.dark .stage{background:#000;color:#e2e8f0}
+body.dark .bar{background:#0f172a;border-bottom-color:#1e293b}
+body.dark .btn,body.dark select{background:#1e293b;border-color:#334155;color:#e2e8f0}
+body.dark .btn.pri{background:#0d9488;border-color:#0d9488;color:#fff}
+body.dark .pill{background:#134e4a;border-color:#0f766e;color:#99f6e4}
 body.zen .bar{display:none!important}
 .toast{position:fixed;left:50%;bottom:10px;transform:translateX(-50%);padding:4px 10px;border-radius:999px;background:rgba(15,23,42,.85);color:#fff;font-size:11px;opacity:0;pointer-events:none;transition:opacity .2s}
 .toast.show{opacity:1}
-</style></head><body>
+</style></head><body class="${initCfg.theme === 'dark' ? 'dark' : ''}">
 <div class="bar">
   <div class="grp"><strong>${esc(title)}</strong><span class="pill" id="info">-</span></div>
   <div class="grp">
@@ -247,10 +267,11 @@ body.zen .bar{display:none!important}
       <option value='"SimHei", "Heiti SC", sans-serif'>黑体</option>
       <option value='"DengXian", "PingFang SC", sans-serif'>等线</option>
     </select>
-    <select id="selCell"><option value="14">14px</option><option value="16">16px</option><option value="18">18px</option><option value="20">20px</option><option value="24">24px</option></select>
+    <select id="selCell"><option value="12">12px</option><option value="13">13px</option><option value="14">14px</option><option value="16">16px</option><option value="18">18px</option><option value="20">20px</option><option value="24">24px</option></select>
     <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="chkBold">加粗</label>
     <select id="selHdr"><option value="bar">条码头</option><option value="text">纯文本头</option></select>
     <select id="selBorder"><option value="black">黑框</option><option value="gray">1px浅灰</option><option value="none">无边框</option></select>
+    <select id="selTheme"><option value="light">白底黑字</option><option value="dark">黑底白字</option></select>
     <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="chkCal">校准行</label>
     <button class="btn" id="btnPrev">◀</button><span class="pill" id="pgLbl">1/1</span><button class="btn" id="btnNext">▶</button>
     <button class="btn" id="btnSave">下载 PNG</button>
@@ -275,8 +296,13 @@ function maskFrame(f){const sd=randByte(),o=new Uint8Array(1+f.length);let s=Mat
 function buildFrame(seg,multi){const hs=multi?17:11,h=new Uint8Array(hs),v=new DataView(h.buffer);h[0]=0x48;h[1]=0x43;h[2]=(CFG.compressed?1:0)|(CFG.isFile?2:0)|ECC_FLAGS[CFG.ecc]|(multi?32:0);v.setUint32(3,seg.length,false);if(multi){v.setUint32(11,multi.id>>>0,false);h[15]=multi.i;h[16]=multi.n;}const cb=new Uint8Array(hs+seg.length);cb.set(h);cb.set(seg,hs);v.setUint32(7,crc32(cb),false);cb.set(h);return maskFrame(cb);}
 function metaBits(cols,rows,len,useCal,dictId){const m=dictId==='sparse'?(useCal?0x33:0x34):(useCal?0x31:0x32);const b=new Uint8Array(5);b[0]=(m<<2)|((cols>>6)&3);b[1]=((cols&63)<<2)|((rows>>6)&3);b[2]=((rows&63)<<2)|((len>>14)&3);b[3]=(len>>6)&255;b[4]=((len&63)<<2)|ECC_IDS[CFG.ecc];const c=crc8(b),o=new Uint8Array(48);for(let i=0;i<40;i++)o[i]=(b[i>>3]>>(7-(i&7)))&1;for(let i=0;i<8;i++)o[40+i]=(c>>(7-i))&1;return o;}
 function mbToBytes(bits){const o=new Uint8Array(6);for(let i=0;i<48;i++)if(bits[i])o[i>>3]|=1<<(7-(i&7));return o;}
-const selDict=document.getElementById('selDict'),selFont=document.getElementById('selFont'),selCell=document.getElementById('selCell'),chkBold=document.getElementById('chkBold'),selHdr=document.getElementById('selHdr'),selBorder=document.getElementById('selBorder'),chkCal=document.getElementById('chkCal'),cv=document.getElementById('cv'),st=document.getElementById('stage'),toast=document.getElementById('toast');
-selDict.value=CFG.dict==='sparse'?'sparse':'std';selFont.value=CFG.fontFamily;selCell.value=String(CFG.cellSize);chkBold.checked=!!CFG.bold;selHdr.value=CFG.header==='text'?'text':'bar';selBorder.value=(CFG.border==='gray'||CFG.border==='none')?CFG.border:'black';chkCal.checked=CFG.cal!==false;
+const selDict=document.getElementById('selDict'),selFont=document.getElementById('selFont'),selCell=document.getElementById('selCell'),chkBold=document.getElementById('chkBold'),selHdr=document.getElementById('selHdr'),selBorder=document.getElementById('selBorder'),selTheme=document.getElementById('selTheme'),chkCal=document.getElementById('chkCal'),cv=document.getElementById('cv'),st=document.getElementById('stage'),toast=document.getElementById('toast');
+selDict.value=CFG.dict==='sparse'?'sparse':'std';
+selFont.value=CFG.fontFamily;
+if(!selFont.value){const fOpt=document.createElement('option');fOpt.value=CFG.fontFamily||'"Microsoft YaHei", sans-serif';fOpt.textContent=(String(fOpt.value).match(/["']([^"']+)["']/)||[0,'默认字体'])[1];selFont.insertBefore(fOpt,selFont.firstChild);selFont.value=fOpt.value;}
+selCell.value=String(CFG.cellSize);
+if(!selCell.value){const cOpt=document.createElement('option');cOpt.value=String(Number(CFG.cellSize)||16);cOpt.textContent=cOpt.value+'px';selCell.appendChild(cOpt);selCell.value=cOpt.value;}
+chkBold.checked=!!CFG.bold;selHdr.value=CFG.header==='text'?'text':'bar';selBorder.value=(CFG.border==='gray'||CFG.border==='none')?CFG.border:'black';selTheme.value=CFG.theme==='dark'?'dark':'light';chkCal.checked=CFG.cal!==false;
 let pages=[],pi=0,tt=null;function tip(s){toast.textContent=s;toast.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>toast.classList.remove('show'),1200);}
 const bwOf=(bd,isT)=>bd==='none'?0:(bd==='gray'?1:(isT?2:4));
 function rebuild(){
@@ -291,12 +317,13 @@ function rebuild(){
 function draw(idx){
   pi=Math.max(0,Math.min(pages.length-1,idx));const p=pages[pi],cell=Number(selCell.value)||16,isText=selHdr.value==='text',bd=selBorder.value,useCal=chkCal.checked,calR=useCal?Math.ceil(256/p.cols):0,Q=6,B=bwOf(bd,isText),MH=isText?0:2,SH=isText?0:2;
   const iw=p.cols*cell,gh=(calR+p.rows)*cell,pw=iw+(Q+B)*2,ph=gh+(Q+B)*2+MH+SH;cv.width=pw;cv.height=ph;
-  const c=cv.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,pw,ph);
-  if(B>0){c.fillStyle=bd==='gray'?'#94a3b8':'#000';c.fillRect(Q,Q,pw-2*Q,B);c.fillRect(Q,ph-Q-B,pw-2*Q,B);c.fillRect(Q,Q,B,ph-2*Q);c.fillRect(pw-Q-B,Q,B,ph-2*Q);}
-  c.fillStyle='#000';
+  const isDark=selTheme.value==='dark';document.body.classList.toggle('dark',isDark);
+  const c=cv.getContext('2d');c.fillStyle=isDark?'#000':'#fff';c.fillRect(0,0,pw,ph);
+  if(B>0){c.fillStyle=bd==='gray'?(isDark?'#556275':'#94a3b8'):(isDark?'#fff':'#000');c.fillRect(Q,Q,pw-2*Q,B);c.fillRect(Q,ph-Q-B,pw-2*Q,B);c.fillRect(Q,Q,B,ph-2*Q);c.fillRect(pw-Q-B,Q,B,ph-2*Q);}
+  c.fillStyle=isDark?'#fff':'#000';
   const ix=Q+B,iy=Q+B,dk=selDict.value==='sparse'?'sparse':'std',DICT=dk==='sparse'?DICT_SPARSE:DICT_STD,mb=metaBits(p.cols,p.rows,p.w.length,useCal,dk);let gy=iy;
   if(!isText){for(let i=0;i<48;i++)if(mb[i]){const sx=ix+Math.round((i+1)*iw/50),ex=ix+Math.round((i+2)*iw/50);c.fillRect(sx,iy,ex-sx,MH);}c.fillRect(ix,iy+MH,iw,SH);gy=iy+MH+SH;}
-  c.font=(chkBold.checked?'bold ':'')+Math.max(10,cell-2)+'px '+selFont.value;c.textAlign='center';c.textBaseline='middle';
+  c.font=(chkBold.checked?'bold ':'')+Math.max(10,cell-2)+'px '+(selFont.value||CFG.fontFamily||'"Microsoft YaHei", sans-serif');c.textAlign='center';c.textBaseline='middle';
   if(useCal)for(let s=0;s<256;s++)c.fillText(DICT[s],ix+(s%p.cols)*cell+cell/2,gy+Math.floor(s/p.cols)*cell+cell/2+0.5);
   const stream=isText?new Uint8Array(6+p.w.length):p.w;if(isText){stream.set(mbToBytes(mb),0);stream.set(p.w,6);}
   for(let k=0;k<stream.length;k++)c.fillText(DICT[stream[k]],ix+(k%p.cols)*cell+cell/2,gy+(calR+Math.floor(k/p.cols))*cell+cell/2+0.5);
@@ -307,7 +334,7 @@ const toggleZen=on=>{document.body.classList.toggle('zen',!!on);rebuild();if(on)
 document.getElementById('btnZen').onclick=()=>toggleZen(true);cv.onclick=()=>toggleZen(!document.body.classList.contains('zen'));
 document.getElementById('btnPrev').onclick=()=>draw(pi-1);document.getElementById('btnNext').onclick=()=>draw(pi+1);
 document.getElementById('btnSave').onclick=()=>{const a=document.createElement('a');a.download='${esc(title)}'+(pages.length>1?'_p'+(pi+1):'')+'.png';a.href=cv.toDataURL('image/png');a.click();};
-[selDict,selFont,selCell,chkBold,selHdr,selBorder,chkCal].forEach(el=>el.onchange=rebuild);
+[selDict,selFont,selCell,chkBold,selHdr,selBorder,selTheme,chkCal].forEach(el=>el.onchange=rebuild);
 let rt=null;window.onresize=()=>{clearTimeout(rt);rt=setTimeout(rebuild,120);};
 let wl=0;st.addEventListener('wheel',e=>{if(!document.body.classList.contains('zen')||pages.length<=1||e.ctrlKey||st.scrollHeight>st.clientHeight+2||Math.abs(e.deltaY)<4)return;e.preventDefault();const n=Date.now();if(n-wl<220)return;const nx=pi+(e.deltaY>0?1:-1);if(nx<0||nx>=pages.length)return;wl=n;draw(nx);tip('第 '+(nx+1)+' / '+pages.length+' 帧');},{passive:false});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('zen'))toggleZen(false);else if(e.key==='f'||e.key==='F')toggleZen(!document.body.classList.contains('zen'));else if(pages.length>1&&(e.key==='ArrowRight'||e.key==='PageDown'))draw(pi+1);else if(pages.length>1&&(e.key==='ArrowLeft'||e.key==='PageUp'))draw(pi-1);});
@@ -318,7 +345,17 @@ rebuild();
 function main() {
   const args = process.argv.slice(2);
   let inputArg = '', outOverride = '', textArg = null, eccOpt = CFG.ecc, colsOpt = CFG.cols, cellOpt = Number(CFG.cellSize) || 16;
-  let dictOpt = String(CFG.dict || 'std').toLowerCase(), boldOpt = !!CFG.bold, headerOpt = String(CFG.header || 'bar').toLowerCase(), borderOpt = String(CFG.border || 'black').toLowerCase(), calOpt = CFG.cal !== false, maxRowsOpt = Math.max(0, Math.floor(Number(CFG.maxRows) || 0)), compOpt = !!CFG.compress, exportPngOpt = CFG.exportPng !== false, maxWOpt = Math.max(400, Math.floor(Number(CFG.pngMaxWidth) || 1900)), maxHOpt = Math.max(240, Math.floor(Number(CFG.pngMaxHeight) || 900)), exportTxtOpt = CFG.exportTxt !== false, debugOpt = !!CFG.debug;
+  let dictOpt = String(CFG.dict || 'std').toLowerCase(), boldOpt = !!CFG.bold, headerOpt = String(CFG.header || 'bar').toLowerCase(), borderOpt = String(CFG.border || 'black').toLowerCase(), calOpt = CFG.cal !== false, themeOpt = String(CFG.theme || 'light').toLowerCase(), maxRowsOpt = Math.max(0, Math.floor(Number(CFG.maxRows) || 0)), compOpt = !!CFG.compress, maxWOpt = Math.max(400, Math.floor(Number(CFG.pngMaxWidth) || 1900)), maxHOpt = Math.max(240, Math.floor(Number(CFG.pngMaxHeight) || 900)), debugOpt = !!CFG.debug;
+  let exportTxtOpt = true, exportHtmlOpt = true, exportPngOpt = true;
+  if (userCfg.outputs !== undefined && userCfg.outputs !== null) {
+    const p = parseOutputsList(userCfg.outputs);
+    if (p.error) { console.error(`错误: ${p.error}`); process.exit(1); }
+    exportTxtOpt = p.set.has('txt'); exportHtmlOpt = p.set.has('html'); exportPngOpt = p.set.has('png');
+  } else {
+    exportPngOpt = CFG.exportPng !== false;
+    exportTxtOpt = CFG.exportTxt !== false;
+    exportHtmlOpt = CFG.exportHtml !== false;
+  }
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if ((a === '-o' || a === '--out') && args[i + 1]) outOverride = args[++i];
@@ -329,24 +366,35 @@ function main() {
     else if (a === '--cell' && args[i + 1]) cellOpt = Number(args[++i]) || 16;
     else if (a === '--header' && args[i + 1]) headerOpt = args[++i].toLowerCase();
     else if (a === '--border' && args[i + 1]) borderOpt = args[++i].toLowerCase();
+    else if (a === '--theme' && args[i + 1]) themeOpt = args[++i].toLowerCase();
     else if (a === '--no-cal') calOpt = false;
     else if (a === '--max-rows' && args[i + 1]) maxRowsOpt = Math.max(0, Math.floor(Number(args[++i]) || 0));
     else if (a === '--bold') boldOpt = true;
     else if (a === '--no-comp') compOpt = false;
+    else if (a === '--outputs' && args[i + 1]) {
+      const p = parseOutputsList(args[++i]);
+      if (p.error) { console.error(`错误: ${p.error}`); process.exit(1); }
+      exportTxtOpt = p.set.has('txt'); exportHtmlOpt = p.set.has('html'); exportPngOpt = p.set.has('png');
+    }
     else if (a === '--png') exportPngOpt = true;
     else if (a === '--no-png') exportPngOpt = false;
+    else if (a === '--html') exportHtmlOpt = true;
+    else if (a === '--no-html') exportHtmlOpt = false;
+    else if (a === '--txt') exportTxtOpt = true;
+    else if (a === '--no-txt') exportTxtOpt = false;
     else if (a === '--max-w' && args[i + 1]) maxWOpt = Math.max(400, Math.floor(Number(args[++i]) || 1900));
     else if (a === '--max-h' && args[i + 1]) maxHOpt = Math.max(240, Math.floor(Number(args[++i]) || 900));
-    else if (a === '--no-txt') exportTxtOpt = false;
     else if (a === '--debug') debugOpt = true;
     else if (a === '-h' || a === '--help') {
-      console.log('用法: node server.js <文件路径> | -t "<文本>" [--dict std|sparse] [--ecc light|medium|none] [--cell 16] [--cols auto|<32..255>] [--header bar|text] [--border black|gray|none] [--no-cal] [--max-rows 0] [--max-w 1900] [--max-h 900] [--bold] [--no-comp] [--no-png] [--no-txt] [--debug]');
+      console.log('用法: node server.js <文件路径> | -t "<文本>" [--dict std|sparse] [--ecc light|medium|none] [--cell 16] [--cols auto|<32..255>] [--header bar|text] [--border black|gray|none] [--theme light|dark] [--outputs txt,html,png] [--no-cal] [--max-rows 0] [--max-w 1900] [--max-h 900] [--bold] [--no-comp] [--no-png] [--no-html] [--no-txt] [--debug]');
       process.exit(0);
     } else if (!inputArg) inputArg = a;
   }
   if (!DICTS[dictOpt]) { console.error(`错误: dict 必须是 std/sparse`); process.exit(1); }
   if (!ECC_LABELS[eccOpt]) { console.error(`错误: ecc 必须是 none/light/medium`); process.exit(1); }
   if (borderOpt !== 'black' && borderOpt !== 'gray' && borderOpt !== 'none') { console.error(`错误: border 必须是 black/gray/none`); process.exit(1); }
+  if (themeOpt !== 'light' && themeOpt !== 'dark') { console.error(`错误: theme 必须是 light/dark`); process.exit(1); }
+  if (!exportTxtOpt && !exportHtmlOpt && !exportPngOpt) { console.error(`错误: 至少需要启用一种产物 (txt/html/png)`); process.exit(1); }
 
   let rawBytes, isFile = false, baseName = 'text';
   if (textArg !== null) rawBytes = Buffer.from(textArg, 'utf8');
@@ -386,12 +434,15 @@ function main() {
     htmlPath = path.join(outDir, autoHtml);
   }
   fs.mkdirSync(outDir, { recursive: true });
-  const html = buildStandaloneHtml(baseName, {
-    payloadB64: Buffer.from(payload).toString('base64'),
-    compressed, isFile, dict: dictOpt, ecc: eccOpt, cols: colsOpt, cellSize: cellOpt,
-    fontFamily: CFG.fontFamily, bold: boldOpt, header: headerOpt === 'text' ? 'text' : 'bar', border: borderOpt, cal: calOpt, maxRows: maxRowsOpt,
-  });
-  fs.writeFileSync(htmlPath, html, 'utf8');
+  let html = '';
+  if (exportHtmlOpt) {
+    html = buildStandaloneHtml(baseName, {
+      payloadB64: Buffer.from(payload).toString('base64'),
+      compressed, isFile, dict: dictOpt, ecc: eccOpt, cols: colsOpt, cellSize: cellOpt,
+      fontFamily: CFG.fontFamily, bold: boldOpt, header: headerOpt === 'text' ? 'text' : 'bar', border: borderOpt, cal: calOpt, theme: themeOpt, maxRows: maxRowsOpt,
+    });
+    fs.writeFileSync(htmlPath, html, 'utf8');
+  }
 
   const pngPaths = [];
   let pngDims = [], pngDir = outDir;
@@ -439,7 +490,7 @@ function main() {
       const stream = isText ? [...metaBitsToBytes(mb), ...pg.w] : [...pg.w];
       const outPath = path.join(pngDir, `${idx + 1}.png`);
       pngPaths.push(outPath);
-      return { dict: dStr, cols: pg.cols, dataRows: pg.rows, cell: cellOpt, header: headerOpt === 'text' ? 'text' : 'bar', border: borderOpt, cal: calOpt, bold: boldOpt, font: fontName, metaBits: mb, stream, outPath };
+      return { dict: dStr, cols: pg.cols, dataRows: pg.rows, cell: cellOpt, header: headerOpt === 'text' ? 'text' : 'bar', border: borderOpt, cal: calOpt, theme: themeOpt, bold: boldOpt, font: fontName, metaBits: mb, stream, outPath };
     });
     pngDims = renderPngsViaSystemDrawing(jobs);
   } else if (exportPngOpt && debugOpt) {
@@ -460,7 +511,7 @@ function main() {
     const ratio = rawBytes.length ? ` (${((payload.length / rawBytes.length) * 100).toFixed(1)}%)` : '';
     console.log('生成成功:');
     console.log(`  输入来源: ${baseName} (${fmtBytes(rawBytes.length)}) -> 载荷 ${fmtBytes(payload.length)}${compressed ? ' 压缩' + ratio : ' 未压缩'}`);
-    console.log(`  参数配置: 256 汉字(${dictOpt === 'sparse' ? '少笔画1~7画' : '标准4~10画'}) · ${ECC_LABELS[eccOpt]} · ${cellOpt}px${boldOpt ? ' 加粗' : ''} · ${headerOpt === 'text' ? '纯文本头' : '条码头'} · ${borderOpt === 'none' ? '无框' : borderOpt === 'gray' ? '1px浅灰框' : '黑框'}${calOpt ? '' : ' · 无校准行'}`);
+    console.log(`  参数配置: 256 汉字(${dictOpt === 'sparse' ? '少笔画1~7画' : '标准4~10画'}) · ${ECC_LABELS[eccOpt]} · ${cellOpt}px${boldOpt ? ' 加粗' : ''} · ${headerOpt === 'text' ? '纯文本头' : '条码头'} · ${borderOpt === 'none' ? '无框' : borderOpt === 'gray' ? '1px浅灰框' : '黑框'} · ${themeOpt === 'dark' ? '黑底白字' : '白底黑字'}${calOpt ? '' : ' · 无校准行'}`);
     if (pngPaths.length) {
       console.log(`  输出 PNG (${pngPaths.length} 帧，上限 ${maxWOpt}×${maxHOpt}px): ${pngDir}\\1.png ~ ${pngPaths.length}.png`);
       for (let i = 0; i < pngPaths.length; i++) {
@@ -468,7 +519,7 @@ function main() {
         console.log(`    [${i + 1}/${pngPaths.length}] ${path.basename(pngPaths[i])} (${pngDims[i] || '-'}px, ${sz})`);
       }
     }
-    console.log(`  输出 HTML: ${htmlPath} (${fmtBytes(Buffer.byteLength(html))})`);
+    if (exportHtmlOpt) console.log(`  输出 HTML: ${htmlPath} (${fmtBytes(Buffer.byteLength(html))})`);
     if (txtPath) console.log(`  输出 TXT:  ${txtPath}`);
   }
 }
